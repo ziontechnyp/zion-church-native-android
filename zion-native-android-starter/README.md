@@ -1,36 +1,49 @@
 # Zion Church — Native Android app
 
-This project builds a native Android user app using Kotlin and Jetpack Compose (not a WebView wrapper).
+This repository builds the Zion user app natively with Kotlin and Jetpack Compose. It is not a WebView wrapper.
 
-## Available app features
+## User app areas
 
-- Home screen and church selection; the selected church is remembered on the device.
-- Church-specific published Songs, Encouragement/Quotes and Events.
-- Search and refresh for published content.
-- Previously loaded public content is cached on the device for offline viewing.
-- Save, open, share and remove content in a private on-device Saved Library.
-- Song lyrics with audio and video links opened using supported apps on the device.
-- Local event reminders scheduled for about 30 minutes before event start; reminders can be cancelled.
-- Firebase Cloud Messaging, first-launch Android notification permission and church-specific device registration.
-- Notification taps route to the matching app section.
-- Android Back navigation returns from a section to Home; at Home, press Back once for an exit prompt and again within two seconds to close.
+- **Home:** shortcuts to church content and community functions.
+- **Church library:** songs, encouragement, audiobooks, videos and groups.
+- **Daily Bible:** published daily verses with Bible references and sharing/saving.
+- **Events:** church events, details, media links and local reminders.
+- **Quizzes:** published church quiz activities with server-side answer checking.
+- **Prayer:** submit a prayer request to the selected church; private is selected by default.
+- **Church directory:** select a church and open map directions.
+- **Saved:** save and reopen published items on this device.
+- **More / About:** church selection and links to secondary app areas.
 
-## Backend boundary
+## App behavior
 
-The app currently connects to the public Cloudflare API for active churches, published songs, encouragement and events, plus Firebase push-token registration.
+- Child areas return to their parent navigation on Android Back.
+- On Home, Back once shows “Press back again to exit”; a second Back within two seconds exits.
+- Published content previously loaded is cached for offline viewing.
+- Android notification permission is requested automatically on an eligible first launch. Push token registration happens in the background. There is no in-app notification settings or enable-notifications screen.
+- Notification taps can open their target app section.
+- Event reminders are scheduled locally for approximately 30 minutes before the selected event.
 
-The current backend does not expose public end-user account/profile, prayer-request submission, quiz-taking, Bible verse or audiobook APIs. These must be added as dedicated, secure backend workflows before those features can be enabled in the app. Private member and attendance data is not exposed to the public app.
+## Backend requirements
+
+The expanded user app uses the public API branch in the separate `ziontechnyp/church-management-platform` repository:
+- `feature/native-user-platform-services`
+- Draft backend PR: https://github.com/ziontechnyp/church-management-platform/pull/1
+- D1 migration: `worker/migrations/0007_native_user_platform.sql`
+
+Before the new Bible, quiz, audiobook/video and prayer-request endpoints are available in production, the backend PR must be reviewed/merged, migration 0007 applied once, and the updated Worker deployed. Do not apply the migration twice.
+
+Existing public songs, encouragement and events continue to use the current API. Public user app screens do not expose private member records or attendance.
 
 ## Build a testing APK
 
-1. Open the repository's **Actions** tab.
+1. Open this repository's **Actions** tab.
 2. Select **Build Zion Church Android APK**.
-3. Open the latest successful run.
+3. Open the latest successful run for the latest feature-branch commit.
 4. Download the `zion-church-debug-apk` artifact and extract the APK.
 
 The workflow installs JDK 17 and Android SDK API 36 and runs `assembleDebug`.
 
-**Important:** this is a debug/testing APK, not a Play Store release. A production release still needs release signing, protected signing-key storage, policy/privacy review, Play Console setup and real-device testing.
+**Important:** this is a debug/testing APK, not a Play Store release. A production release still needs release signing, protected signing-key storage, privacy/data-safety review, Play Console setup and real-device testing.
 
 ## Package identity
 
