@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -34,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -66,14 +66,18 @@ import kotlinx.coroutines.withContext
 private enum class ZionTab(val label: String, val symbol: String) {
     HOME("Home", "⌂"),
     LIBRARY("Library", "♫"),
+    BIBLE("Bible", "✝"),
     EVENTS("Events", "▣"),
-    SAVED("Saved", "♡"),
-    SETTINGS("Settings", "⚙")
+    MORE("More", "•••"),
+    QUIZZES("Quizzes", "?"),
+    PRAYER("Prayer", "♡"),
+    CHURCHES("Churches", "⌖"),
+    SAVED("Saved", "☆"),
+    SETTINGS("About", "⚙")
 }
 
 class MainActivity : ComponentActivity() {
     private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
-    private var pushStatus by mutableStateOf("Preparing notifications…")
     private var notificationDestination by mutableStateOf<String?>(null)
     private var pendingNotificationTab by mutableStateOf<String?>(null)
     private var pendingNotificationChurchId by mutableStateOf<String?>(null)
@@ -90,13 +94,7 @@ class MainActivity : ComponentActivity() {
         notificationPermissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-            if (granted) {
-                pushStatus = "Notifications allowed. Connecting this device…"
-                if (selectedChurchId.isNotBlank()) registerPushToken(selectedChurchId)
-                else pushStatus = "Notifications allowed. Select your church to finish setup."
-            } else {
-                pushStatus = "Notifications are off. You can allow them in Android app settings."
-            }
+            if (granted && selectedChurchId.isNotBlank()) registerPushToken(selectedChurchId)
         }
 
         setContent {
@@ -114,16 +112,23 @@ class MainActivity : ComponentActivity() {
                 var savedItems by remember { mutableStateOf(ZionSavedLibrary.load(this@MainActivity)) }
                 var notice by remember { mutableStateOf<String?>(null) }
                 var scheduledReminders by remember { mutableStateOf(loadReminderIds()) }
+                var quizFeedback by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+                var prayerStatus by remember { mutableStateOf<String?>(null) }
+                var prayerSubmitting by remember { mutableStateOf(false) }
 
-                // Android back follows normal app navigation: child tabs return home first.
-                // On Home, the user must press Back twice within two seconds to exit.
                 BackHandler(enabled = true) {
-                    if (activeTab != ZionTab.HOME) {
-                        lastHomeBackPressAt = 0L
-                        activeTab = ZionTab.HOME
-                        searchQuery = ""
-                    } else {
-                        handleHomeBackPress()
+                    when (activeTab) {
+                        ZionTab.HOME -> handleHomeBackPress()
+                        ZionTab.LIBRARY, ZionTab.BIBLE, ZionTab.EVENTS, ZionTab.MORE -> {
+                            lastHomeBackPressAt = 0L
+                            activeTab = ZionTab.HOME
+                            searchQuery = ""
+                        }
+                        else -> {
+                            lastHomeBackPressAt = 0L
+                            activeTab = ZionTab.MORE
+                            searchQuery = ""
+                        }
                     }
                 }
 
@@ -152,15 +157,17 @@ class MainActivity : ComponentActivity() {
                     if (loadingChurches || pendingNotificationTab == null) return@LaunchedEffect
                     val targetChurch = pendingNotificationChurchId
                     if (!targetChurch.isNullOrBlank() && churches.any { it.id == targetChurch }) {
-                        selectedChurchId = targetChurch
-                        getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
-                            .edit().putString(ZionMessagingService.KEY_CHURCH_ID, targetChurch).apply()
+                        selectChurch(targetChurch)
                     }
                     when (pendingNotificationTab) {
                         "events" -> activeTab = ZionTab.EVENTS
-                        "songs" -> { activeTab = ZionTab.LIBRARY; libraryType = "songs" }
-                        "quotes" -> { activeTab = ZionTab.LIBRARY; libraryType = "quotes" }
-                        "home", null -> Unit
+                        "songs" -> { libraryType = "songs"; activeTab = ZionTab.LIBRARY }
+                        "quotes" -> { libraryType = "quotes"; activeTab = ZionTab.LIBRARY }
+                        "verses", "bible" -> activeTab = ZionTab.BIBLE
+                        "quizzes" -> activeTab = ZionTab.QUIZZES
+                        "audiobooks" -> { libraryType = "audiobooks"; activeTab = ZionTab.LIBRARY }
+                        "videos" -> { libraryType = "videos"; activeTab = ZionTab.LIBRARY }
+                        "home", null -> activeTab = ZionTab.HOME
                     }
                     pendingNotificationTab = null
                     pendingNotificationChurchId = null
@@ -169,7 +176,9 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(selectedChurchId, activeTab, libraryType, searchQuery, refreshCounter) {
                     val type = when (activeTab) {
                         ZionTab.LIBRARY -> libraryType
+                        ZionTab.BIBLE -> "verses"
                         ZionTab.EVENTS -> "events"
+                        ZionTab.QUIZZES -> "quizzes"
                         else -> null
                     }
                     if (type != null && selectedChurchId.isNotBlank()) {
@@ -183,7 +192,10 @@ class MainActivity : ComponentActivity() {
                             ZionSavedLibrary.cacheContent(
                                 this@MainActivity, selectedChurchId, type, searchQuery.trim(), loaded
                             )
-                            notice = null
+                            if (type == "quizzes") {
+                                quizFeedback = quizFeedback.filterKeys { key -> loaded.any { it.id == key } }
+                            }
+                            contentError = null
                         } catch (error: Exception) {
                             val cached = ZionSavedLibrary.cachedContent(
                                 this@MainActivity, selectedChurchId, type, searchQuery.trim()
@@ -211,13 +223,15 @@ class MainActivity : ComponentActivity() {
                     selectedChurchId = selectedChurchId,
                     activeTab = activeTab,
                     libraryType = libraryType,
-                    onTabSelected = {
-                        activeTab = it
+                    onTabSelected = { tab ->
+                        activeTab = tab
                         searchQuery = ""
+                        if (tab != ZionTab.PRAYER) prayerStatus = null
                     },
-                    onLibraryTypeSelected = {
-                        libraryType = it
+                    onLibraryTypeSelected = { type ->
+                        libraryType = type
                         searchQuery = ""
+                        activeTab = ZionTab.LIBRARY
                     },
                     searchQuery = searchQuery,
                     onSearchChanged = { searchQuery = it },
@@ -228,17 +242,13 @@ class MainActivity : ComponentActivity() {
                     contentLoading = contentLoading,
                     contentError = contentError,
                     savedItems = savedItems,
-                    pushStatus = pushStatus,
                     notificationDestination = notificationDestination,
                     notice = notice,
                     scheduledReminders = scheduledReminders,
-                    onChurchSelected = { church ->
-                        selectedChurchId = church.id
-                        getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
-                            .edit().putString(ZionMessagingService.KEY_CHURCH_ID, church.id).apply()
-                        if (canReceiveNotifications()) registerPushToken(church.id)
-                        else pushStatus = "Church selected. Notifications are off in Android settings."
-                    },
+                    quizFeedback = quizFeedback,
+                    prayerStatus = prayerStatus,
+                    prayerSubmitting = prayerSubmitting,
+                    onChurchSelected = { church -> selectChurch(church.id) },
                     onToggleSave = { item ->
                         val added = ZionSavedLibrary.toggle(this@MainActivity, item)
                         savedItems = ZionSavedLibrary.load(this@MainActivity)
@@ -268,17 +278,55 @@ class MainActivity : ComponentActivity() {
                             notice = error.message ?: "Could not set the event reminder."
                         }
                     },
+                    onSubmitQuiz = { item, answer ->
+                        quizFeedback = quizFeedback + (item.id to "Submitting your answer…")
+                        Thread {
+                            val feedback = try {
+                                val result = ZionApi.submitQuiz(item.id, answer)
+                                if (result.optBoolean("correct")) {
+                                    "✓ Correct! Score: ${result.optInt("score")}/${result.optInt("total")}."
+                                } else {
+                                    result.optString("feedback", "Answer submitted.")
+                                }
+                            } catch (error: Exception) {
+                                "Could not submit: ${error.message ?: "Network error"}"
+                            }
+                            runOnUiThread { quizFeedback = quizFeedback + (item.id to feedback) }
+                        }.start()
+                    },
+                    onSubmitPrayer = { name, requestText, isPrivate ->
+                        prayerSubmitting = true
+                        prayerStatus = null
+                        Thread {
+                            val resultMessage = try {
+                                ZionApi.submitPrayerRequest(
+                                    selectedChurchId, requestText, name, isPrivate
+                                ).optString("message", "Your request was submitted.")
+                            } catch (error: Exception) {
+                                "Could not submit the prayer request: ${error.message ?: "Network error"}"
+                            }
+                            runOnUiThread {
+                                prayerSubmitting = false
+                                prayerStatus = resultMessage
+                            }
+                        }.start()
+                    },
                     onOpenUrl = { openExternalUrl(it) },
-                    onOpenNotificationSettings = { openNotificationSettings() },
+                    onOpenChurchMap = { church -> openChurchMap(church) },
                     onOpenSavedItem = { item ->
-                        selectedChurchId = item.churchId
-                        getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
-                            .edit().putString(ZionMessagingService.KEY_CHURCH_ID, item.churchId).apply()
-                        if (item.type == "events") {
-                            activeTab = ZionTab.EVENTS
-                        } else {
-                            libraryType = item.type.ifBlank { "songs" }
-                            activeTab = ZionTab.LIBRARY
+                        selectChurch(item.churchId)
+                        when (item.type) {
+                            "events" -> activeTab = ZionTab.EVENTS
+                            "verses" -> activeTab = ZionTab.BIBLE
+                            "quizzes" -> activeTab = ZionTab.QUIZZES
+                            "audiobooks", "videos", "groups" -> {
+                                libraryType = item.type
+                                activeTab = ZionTab.LIBRARY
+                            }
+                            else -> {
+                                libraryType = item.type.ifBlank { "songs" }
+                                activeTab = ZionTab.LIBRARY
+                            }
                         }
                         searchQuery = ""
                     }
@@ -291,9 +339,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (selectedChurchId.isNotBlank() && canReceiveNotifications()) {
-            registerPushToken(selectedChurchId)
-        }
+        if (selectedChurchId.isNotBlank() && canReceiveNotifications()) registerPushToken(selectedChurchId)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -312,6 +358,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun selectChurch(churchId: String) {
+        selectedChurchId = churchId
+        getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
+            .edit().putString(ZionMessagingService.KEY_CHURCH_ID, churchId).apply()
+        if (canReceiveNotifications()) registerPushToken(churchId)
+    }
+
     private fun requestNotificationPermissionOnFirstLaunch() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || canReceiveNotifications()) {
             if (selectedChurchId.isNotBlank()) registerPushToken(selectedChurchId)
@@ -321,8 +374,6 @@ class MainActivity : ComponentActivity() {
         if (!preferences.getBoolean(ZionMessagingService.KEY_NOTIFICATION_PROMPTED, false)) {
             preferences.edit().putBoolean(ZionMessagingService.KEY_NOTIFICATION_PROMPTED, true).apply()
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            pushStatus = "Notifications are off. You can allow them in Android app settings."
         }
     }
 
@@ -345,22 +396,14 @@ class MainActivity : ComponentActivity() {
     private fun registerPushToken(churchId: String) {
         if (!canReceiveNotifications()) return
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-            if (!task.isSuccessful) {
-                pushStatus = "Firebase token unavailable: ${task.exception?.message ?: "unknown error"}"
-                return@addOnCompleteListener
-            }
+            if (!task.isSuccessful) return@addOnCompleteListener
             val token = task.result
             Thread {
-                try {
+                runCatching {
                     ZionApi.registerPushToken(token, churchId)
                     getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
                         .edit().putString(ZionMessagingService.KEY_FCM_TOKEN, token)
                         .putString(ZionMessagingService.KEY_CHURCH_ID, churchId).apply()
-                    runOnUiThread { pushStatus = "Notifications are on for your selected church." }
-                } catch (error: Exception) {
-                    runOnUiThread {
-                        pushStatus = "Device registration failed: ${error.message ?: "network error"}"
-                    }
                 }
             }.start()
         }
@@ -372,14 +415,27 @@ class MainActivity : ComponentActivity() {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
     }
 
+    private fun openChurchMap(church: ZionChurch) {
+        val query = if (church.latitude != null && church.longitude != null) {
+            "${church.latitude},${church.longitude}"
+        } else {
+            listOf(church.name, church.addressLine1, church.addressLine2, church.city, church.state, church.postalCode, church.country)
+                .filter { it.isNotBlank() }.joinToString(", ")
+        }
+        openExternalUrl("https://www.google.com/maps/search/?api=1&query=${Uri.encode(query)}")
+    }
+
     private fun shareContent(item: ZionContentItem) {
         val title = item.title.ifBlank { "Zion Church" }
         val detail = when (item.type) {
             "songs" -> listOf(item.title, item.body).filter { it.isNotBlank() }.joinToString("\n\n")
-            "quotes" -> listOf(item.title, item.subtitle).filter { it.isNotBlank() }.joinToString("\n— ")
+            "quotes", "verses" -> listOf(item.title, item.body).filter { it.isNotBlank() }.joinToString("\n\n")
             else -> listOf(item.title, item.body, item.startAt, item.venue).filter { it.isNotBlank() }.joinToString("\n")
         }
-        val tab = item.type.ifBlank { "songs" }
+        val tab = when (item.type) {
+            "verses" -> "bible"
+            else -> item.type.ifBlank { "songs" }
+        }
         val link = "https://ziontechnyp.github.io/church-management-platform/user/?church_id=${Uri.encode(item.churchId)}&tab=$tab&item_id=${Uri.encode(item.id)}"
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -398,15 +454,6 @@ class MainActivity : ComponentActivity() {
     private fun saveReminderIds(ids: Set<String>) {
         getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
             .edit().putStringSet("scheduled_event_reminders", ids.toSet()).apply()
-    }
-
-    private fun openNotificationSettings() {
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-        } else {
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-        }
-        startActivity(intent)
     }
 }
 
@@ -427,27 +474,36 @@ private fun ZionApp(
     contentLoading: Boolean,
     contentError: String?,
     savedItems: List<ZionContentItem>,
-    pushStatus: String,
     notificationDestination: String?,
     notice: String?,
     scheduledReminders: Set<String>,
+    quizFeedback: Map<String, String>,
+    prayerStatus: String?,
+    prayerSubmitting: Boolean,
     onChurchSelected: (ZionChurch) -> Unit,
     onToggleSave: (ZionContentItem) -> Unit,
     onRemoveSaved: (ZionContentItem) -> Unit,
     onShare: (ZionContentItem) -> Unit,
     onToggleReminder: (ZionContentItem) -> Unit,
+    onSubmitQuiz: (ZionContentItem, String) -> Unit,
+    onSubmitPrayer: (String, String, Boolean) -> Unit,
     onOpenUrl: (String) -> Unit,
-    onOpenNotificationSettings: () -> Unit,
+    onOpenChurchMap: (ZionChurch) -> Unit,
     onOpenSavedItem: (ZionContentItem) -> Unit
 ) {
     val selectedChurch = churches.firstOrNull { it.id == selectedChurchId }
+    val mainTabs = listOf(ZionTab.HOME, ZionTab.LIBRARY, ZionTab.BIBLE, ZionTab.EVENTS, ZionTab.MORE)
+    val selectedNavTab = if (activeTab in listOf(
+            ZionTab.QUIZZES, ZionTab.PRAYER, ZionTab.CHURCHES, ZionTab.SAVED, ZionTab.SETTINGS
+        )) ZionTab.MORE else activeTab
+
     Scaffold(
         containerColor = Color(0xFFF6F7FB),
         bottomBar = {
             NavigationBar(containerColor = Color.White) {
-                ZionTab.entries.forEach { tab ->
+                mainTabs.forEach { tab ->
                     NavigationBarItem(
-                        selected = activeTab == tab,
+                        selected = selectedNavTab == tab,
                         onClick = { onTabSelected(tab) },
                         icon = { Text(tab.symbol, fontWeight = FontWeight.Bold) },
                         label = { Text(tab.label, maxLines = 1) }
@@ -481,9 +537,8 @@ private fun ZionApp(
             }
             when (activeTab) {
                 ZionTab.HOME -> HomeScreen(
-                    selectedChurch, churches, loadingChurches, churchError, pushStatus,
-                    notificationDestination, notice, onChurchSelected, onOpenNotificationSettings, onTabSelected,
-                    onLibraryTypeSelected
+                    selectedChurch, churches, loadingChurches, churchError,
+                    notificationDestination, notice, onChurchSelected, onTabSelected, onLibraryTypeSelected
                 )
                 ZionTab.LIBRARY -> ContentScreen(
                     title = "Church library", type = libraryType, church = selectedChurch, items = content,
@@ -493,6 +548,14 @@ private fun ZionApp(
                     onToggleSave = onToggleSave, onShare = onShare, onToggleReminder = onToggleReminder,
                     onOpenUrl = onOpenUrl, onSelectType = onLibraryTypeSelected
                 )
+                ZionTab.BIBLE -> ContentScreen(
+                    title = "Daily Bible verses", type = "verses", church = selectedChurch, items = content,
+                    loading = contentLoading, error = contentError, searchQuery = searchQuery,
+                    onSearchChanged = onSearchChanged, onRefresh = onRefresh,
+                    savedItems = savedItems, scheduledReminders = scheduledReminders,
+                    onToggleSave = onToggleSave, onShare = onShare, onToggleReminder = onToggleReminder,
+                    onOpenUrl = onOpenUrl, onSelectType = null
+                )
                 ZionTab.EVENTS -> ContentScreen(
                     title = "Church events", type = "events", church = selectedChurch, items = content,
                     loading = contentLoading, error = contentError, searchQuery = searchQuery,
@@ -501,12 +564,25 @@ private fun ZionApp(
                     onToggleSave = onToggleSave, onShare = onShare, onToggleReminder = onToggleReminder,
                     onOpenUrl = onOpenUrl, onSelectType = null
                 )
+                ZionTab.QUIZZES -> QuizScreen(
+                    church = selectedChurch, items = content, loading = contentLoading, error = contentError,
+                    feedback = quizFeedback, onSubmit = onSubmitQuiz, onRefresh = onRefresh
+                )
+                ZionTab.PRAYER -> PrayerRequestScreen(
+                    church = selectedChurch, status = prayerStatus, submitting = prayerSubmitting,
+                    onSubmit = onSubmitPrayer
+                )
+                ZionTab.CHURCHES -> ChurchDirectoryScreen(
+                    churches = churches, selectedChurchId = selectedChurchId,
+                    onSelect = onChurchSelected, onOpenMap = onOpenChurchMap, onOpenUrl = onOpenUrl
+                )
+                ZionTab.MORE -> MoreScreen(onNavigate = onTabSelected)
                 ZionTab.SAVED -> SavedScreen(
                     items = savedItems, churches = churches,
                     onRemove = onRemoveSaved, onOpen = onOpenSavedItem, onShare = onShare
                 )
                 ZionTab.SETTINGS -> SettingsScreen(
-                    selectedChurch, churches, pushStatus, onChurchSelected, onOpenNotificationSettings
+                    selectedChurch, churches, onChurchSelected
                 )
             }
         }
@@ -519,11 +595,9 @@ private fun HomeScreen(
     churches: List<ZionChurch>,
     loadingChurches: Boolean,
     churchError: String?,
-    pushStatus: String,
     notificationDestination: String?,
     notice: String?,
     onChurchSelected: (ZionChurch) -> Unit,
-    onOpenNotificationSettings: () -> Unit,
     onTabSelected: (ZionTab) -> Unit,
     onLibraryTypeSelected: (String) -> Unit
 ) {
@@ -547,29 +621,49 @@ private fun HomeScreen(
                     color = Color(0xFFE2E8F0), style = MaterialTheme.typography.bodyMedium)
             }
         }
-        Text("Explore", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Explore your church", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            HomeTile("♫", "Songs", "Worship and lyrics", Modifier.weight(1f)) {
+            HomeTile("♫", "Songs", "Lyrics and worship", Modifier.weight(1f)) {
                 onLibraryTypeSelected("songs")
-                onTabSelected(ZionTab.LIBRARY)
             }
-            HomeTile("✦", "Encouragement", "Words for each day", Modifier.weight(1f)) {
+            HomeTile("✦", "Encouragement", "Daily inspiration", Modifier.weight(1f)) {
                 onLibraryTypeSelected("quotes")
-                onTabSelected(ZionTab.LIBRARY)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            HomeTile("♫", "Audiobooks", "Audio teachings", Modifier.weight(1f)) {
+                onLibraryTypeSelected("audiobooks")
+            }
+            HomeTile("▶", "Videos", "Sermons and media", Modifier.weight(1f)) {
+                onLibraryTypeSelected("videos")
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            HomeTile("✝", "Daily Bible", "Published verses", Modifier.weight(1f)) {
+                onTabSelected(ZionTab.BIBLE)
+            }
+            HomeTile("?", "Bible quizzes", "Learn and test", Modifier.weight(1f)) {
+                onTabSelected(ZionTab.QUIZZES)
             }
         }
         HomeTile("▣", "Church events", "Services and gatherings", Modifier.fillMaxWidth()) {
             onTabSelected(ZionTab.EVENTS)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            HomeTile("♡", "Prayer request", "Share a request privately", Modifier.weight(1f)) {
+                onTabSelected(ZionTab.PRAYER)
+            }
+            HomeTile("⌖", "Church locations", "Find a nearby church", Modifier.weight(1f)) {
+                onTabSelected(ZionTab.CHURCHES)
+            }
         }
         if (selectedChurch == null) {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Column(Modifier.padding(16.dp)) {
                     Text("Select your church", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
-                    Text(
-                        if (loadingChurches) "Loading active churches…" else churchError
-                            ?: "Choose the church you attend to see published content and receive updates."
-                    )
+                    Text(if (loadingChurches) "Loading active churches…" else churchError
+                        ?: "Choose the church you attend to view its published content.")
                     if (churches.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         ChurchPicker(churches, null, onChurchSelected)
@@ -581,7 +675,7 @@ private fun HomeScreen(
                 Column(Modifier.padding(16.dp)) {
                     Text("Your church", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
-                    Text("You are connected to ${selectedChurch?.name ?: "your selected church"}.")
+                    Text("You are connected to ${selectedChurch.name}.")
                     Text("Published church content and updates will appear here.")
                 }
             }
@@ -598,6 +692,44 @@ private fun HomeScreen(
         }
         Text("A place for worship, fellowship and growing together.",
             color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun MoreScreen(onNavigate: (ZionTab) -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("More from Zion", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Your saved content, church directory and app information.", color = Color(0xFF64748B))
+        MoreRow("☆", "Saved library", "Your saved songs, verses and media") { onNavigate(ZionTab.SAVED) }
+        MoreRow("?", "Quizzes and activities", "Answer published church quizzes") { onNavigate(ZionTab.QUIZZES) }
+        MoreRow("♡", "Prayer requests", "Send a private request to your church") { onNavigate(ZionTab.PRAYER) }
+        MoreRow("⌖", "Church directory", "Addresses and map directions") { onNavigate(ZionTab.CHURCHES) }
+        MoreRow("⚙", "About and church settings", "Change your selected church") { onNavigate(ZionTab.SETTINGS) }
+    }
+}
+
+@Composable
+private fun MoreRow(symbol: String, title: String, subtitle: String, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color.White)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(symbol, color = Color(0xFF3154A4), style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text(subtitle, color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+            }
+            Text("›", color = Color(0xFF64748B), style = MaterialTheme.typography.headlineMedium)
+        }
     }
 }
 
@@ -634,10 +766,8 @@ private fun ChurchPicker(
                     text = {
                         Column {
                             Text(church.name)
-                            Text(
-                                listOf(church.city, church.state).filter { it.isNotBlank() }.joinToString(", "),
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                            Text(listOf(church.city, church.state).filter { it.isNotBlank() }.joinToString(", "),
+                                style = MaterialTheme.typography.bodySmall)
                         }
                     },
                     onClick = { expanded = false; onSelected(church) }
@@ -671,9 +801,19 @@ private fun ContentScreen(
         Text(church?.name ?: "Choose a church in Home or Settings to view published content.",
             color = Color(0xFF64748B), style = MaterialTheme.typography.bodyMedium)
         if (onSelectType != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
-                FilterChipButton("Songs", selected = type == "songs") { onSelectType("songs") }
-                FilterChipButton("Encouragement", selected = type == "quotes") { onSelectType("quotes") }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 10.dp)
+            ) {
+                listOf(
+                    "songs" to "Songs",
+                    "quotes" to "Encouragement",
+                    "audiobooks" to "Audiobooks",
+                    "videos" to "Videos",
+                    "groups" to "Groups"
+                ).forEach { (key, label) ->
+                    FilterChipButton(label, selected = type == key) { onSelectType(key) }
+                }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -690,11 +830,11 @@ private fun ContentScreen(
         }
         when {
             church == null -> EmptyState("Choose your church first",
-                "The app shows public content published for your selected church.")
+                "The app shows published content for your selected church.")
             loading -> EmptyState("Loading…", "Connecting to Zion.")
             error != null -> EmptyState("Couldn't load content", error)
             items.isEmpty() -> EmptyState("Nothing published here yet",
-                "Your church administrators will add content here. Try refreshing later.")
+                "Your church administrators will add content here. Check again soon.")
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(items, key = { "${it.type}:${it.id}" }) { item ->
                     ContentCard(
@@ -714,11 +854,8 @@ private fun ContentScreen(
 
 @Composable
 private fun FilterChipButton(label: String, selected: Boolean, onClick: () -> Unit) {
-    if (selected) {
-        Button(onClick = onClick) { Text(label) }
-    } else {
-        OutlinedButton(onClick = onClick) { Text(label) }
-    }
+    if (selected) Button(onClick = onClick) { Text(label) }
+    else OutlinedButton(onClick = onClick) { Text(label) }
 }
 
 @Composable
@@ -739,31 +876,39 @@ private fun ContentCard(
         Column(Modifier.padding(16.dp)) {
             val tag = when (item.type) {
                 "songs" -> item.subtitle.ifBlank { "Song" }
-                "quotes" -> item.subtitle.ifBlank { "Encouragement" }
-                else -> "Church event"
+                "quotes" -> "Encouragement"
+                "events" -> "Church event"
+                "verses" -> "Daily Bible verse"
+                "audiobooks" -> "Audiobook"
+                "videos" -> "Video"
+                "groups" -> "Church group"
+                else -> item.subtitle
             }
             Text(tag, color = Color(0xFF3154A4), style = MaterialTheme.typography.labelMedium)
             Spacer(Modifier.height(5.dp))
             Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (item.type == "events" && item.startAt.isNotBlank()) {
-                Spacer(Modifier.height(5.dp))
-                Text("When: ${item.startAt}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF64748B))
+            if (item.subtitle.isNotBlank() && item.type !in listOf("songs", "quotes")) {
+                Spacer(Modifier.height(4.dp))
+                Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF64748B))
             }
-            if (item.type == "songs" && item.body.isNotBlank()) {
+            if (item.body.isNotBlank() && item.type != "events" && item.type != "groups") {
                 Spacer(Modifier.height(10.dp))
                 Text(item.body, style = MaterialTheme.typography.bodyMedium)
             }
-            if (item.type == "events" && item.body.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(item.body, style = MaterialTheme.typography.bodyMedium)
+            if (item.type == "events") {
+                if (item.startAt.isNotBlank()) {
+                    Spacer(Modifier.height(5.dp))
+                    Text("When: ${item.startAt}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF64748B))
+                }
+                if (item.body.isNotBlank()) Text(item.body, style = MaterialTheme.typography.bodyMedium)
+                if (item.venue.isNotBlank()) Text("Where: ${item.venue}", style = MaterialTheme.typography.bodySmall)
             }
-            if (item.type == "events" && item.venue.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text("Where: ${item.venue}", style = MaterialTheme.typography.bodySmall)
-            }
+            if (item.type == "groups" && item.body.isNotBlank()) Text(item.body, style = MaterialTheme.typography.bodyMedium)
             if (item.audioUrl.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = { onOpenUrl(item.audioUrl) }) { Text("Listen to audio") }
+                OutlinedButton(onClick = { onOpenUrl(item.audioUrl) }) {
+                    Text(if (item.type == "audiobooks") "Listen to audiobook" else "Listen to audio")
+                }
             }
             if (item.videoUrl.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
@@ -786,6 +931,187 @@ private fun ContentCard(
 }
 
 @Composable
+private fun QuizScreen(
+    church: ZionChurch?,
+    items: List<ZionContentItem>,
+    loading: Boolean,
+    error: String?,
+    feedback: Map<String, String>,
+    onSubmit: (ZionContentItem, String) -> Unit,
+    onRefresh: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
+        Text("Quizzes & activities", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(church?.name ?: "Choose your church to see its activities.", color = Color(0xFF64748B))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onRefresh) { Text("Refresh ↻") }
+        }
+        when {
+            church == null -> EmptyState("Choose a church first", "Published quiz activities will appear here.")
+            loading -> EmptyState("Loading quizzes…", "Connecting to Zion.")
+            error != null -> EmptyState("Couldn't load quizzes", error)
+            items.isEmpty() -> EmptyState("No quizzes published yet", "Your church will publish activities here.")
+            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(items, key = { it.id }) { item ->
+                    QuizCard(item, feedback[item.id], onSubmit)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuizCard(
+    item: ZionContentItem,
+    feedback: String?,
+    onSubmit: (ZionContentItem, String) -> Unit
+) {
+    var selected by remember(item.id) { mutableStateOf("") }
+    var typedAnswer by remember(item.id) { mutableStateOf("") }
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(item.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (item.body.isNotBlank()) Text(item.body, color = Color(0xFF64748B))
+            Text(item.questionText.ifBlank { item.title }, style = MaterialTheme.typography.titleMedium)
+            val options = if (item.gameStyle == "TRUE_FALSE" && item.answerOptions.isEmpty()) {
+                listOf("True", "False")
+            } else item.answerOptions
+            if (item.activityType == "MCQ" || options.isNotEmpty()) {
+                options.forEach { option ->
+                    OutlinedButton(
+                        onClick = { selected = option },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (selected == option) "●  $option" else option)
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = typedAnswer,
+                    onValueChange = { typedAnswer = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Your answer") }
+                )
+            }
+            Button(
+                onClick = { onSubmit(item, selected.ifBlank { typedAnswer.trim() }) },
+                enabled = selected.isNotBlank() || typedAnswer.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Submit answer") }
+            feedback?.let { Text(it, color = if (it.startsWith("✓")) Color(0xFF166534) else Color(0xFF475569)) }
+        }
+    }
+}
+
+@Composable
+private fun PrayerRequestScreen(
+    church: ZionChurch?,
+    status: String?,
+    submitting: Boolean,
+    onSubmit: (String, String, Boolean) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var requestText by remember { mutableStateOf("") }
+    var keepPrivate by remember { mutableStateOf(true) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("Prayer request", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(church?.name ?: "Choose your church first.", color = Color(0xFF64748B))
+        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("How can we pray with you?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it.take(80) },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Your name (optional)") }
+                )
+                OutlinedTextField(
+                    value = requestText, onValueChange = { requestText = it.take(1500) },
+                    modifier = Modifier.fillMaxWidth(), minLines = 5,
+                    label = { Text("Write your prayer request") },
+                    placeholder = { Text("Share what you would like the church to pray for…") }
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = keepPrivate, onCheckedChange = { keepPrivate = it })
+                    Column {
+                        Text("Keep this request private", fontWeight = FontWeight.SemiBold)
+                        Text("Only the church team can view private requests.", style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF64748B))
+                    }
+                }
+                Button(
+                    onClick = { onSubmit(name.trim(), requestText.trim(), keepPrivate) },
+                    enabled = church != null && requestText.trim().length >= 10 && !submitting,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (submitting) "Submitting…" else "Send prayer request") }
+            }
+        }
+        status?.let {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF))) {
+                Text(it, Modifier.padding(14.dp), color = Color(0xFF1E40AF))
+            }
+            if (it.startsWith("Your prayer request was sent")) {
+                Button(onClick = { requestText = ""; name = "" }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Write another request")
+                }
+            }
+        }
+        Text("Prayer requests are sent to your church team. Please do not include passwords or financial details.",
+            color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ChurchDirectoryScreen(
+    churches: List<ZionChurch>,
+    selectedChurchId: String,
+    onSelect: (ZionChurch) -> Unit,
+    onOpenMap: (ZionChurch) -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
+        Text("Church directory", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Find a Zion church and open directions.", color = Color(0xFF64748B))
+        Spacer(Modifier.height(12.dp))
+        if (churches.isEmpty()) {
+            EmptyState("No churches available", "Please reconnect and refresh the app.")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(churches, key = { it.id }) { church ->
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color.White)
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(church.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            val address = listOf(
+                                church.addressLine1, church.addressLine2, church.city,
+                                church.state, church.postalCode, church.country
+                            ).filter { it.isNotBlank() }.joinToString(", ")
+                            Text(address.ifBlank { listOf(church.city, church.state, church.country).filter { it.isNotBlank() }.joinToString(", ") },
+                                color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (church.id == selectedChurchId) {
+                                    OutlinedButton(onClick = { onSelect(church) }, enabled = false) { Text("Selected") }
+                                } else {
+                                    OutlinedButton(onClick = { onSelect(church) }) { Text("Choose church") }
+                                }
+                                Button(onClick = { onOpenMap(church) }) { Text("Directions") }
+                            }
+                            if (church.website.startsWith("https://") || church.website.startsWith("http://")) {
+                                TextButton(onClick = { onOpenUrl(church.website) }) { Text("Church website") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SavedScreen(
     items: List<ZionContentItem>,
     churches: List<ZionChurch>,
@@ -798,7 +1124,7 @@ private fun SavedScreen(
         Text("Saved privately on this device.", color = Color(0xFF64748B))
         Spacer(Modifier.height(12.dp))
         if (items.isEmpty()) {
-            EmptyState("Nothing saved yet", "Save songs, encouragement messages and church events to find them here.")
+            EmptyState("Nothing saved yet", "Save songs, verses, media and church events to find them here.")
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(items, key = { "${it.type}:${it.churchId}:${it.id}" }) { item ->
@@ -810,6 +1136,11 @@ private fun SavedScreen(
                             val typeLabel = when (item.type) {
                                 "songs" -> "Song"
                                 "quotes" -> "Encouragement"
+                                "verses" -> "Bible verse"
+                                "audiobooks" -> "Audiobook"
+                                "videos" -> "Video"
+                                "quizzes" -> "Quiz"
+                                "groups" -> "Church group"
                                 else -> "Church event"
                             }
                             Text(typeLabel, color = Color(0xFF3154A4), style = MaterialTheme.typography.labelMedium)
@@ -822,10 +1153,6 @@ private fun SavedScreen(
                             if (item.subtitle.isNotBlank()) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(item.subtitle, style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF64748B))
-                            }
-                            if (item.venue.isNotBlank()) {
-                                Text("Venue: ${item.venue}", style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFF64748B))
                             }
                             churches.firstOrNull { it.id == item.churchId }?.let {
@@ -845,31 +1172,16 @@ private fun SavedScreen(
 }
 
 @Composable
-private fun EmptyState(title: String, message: String) {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("✦", color = Color(0xFF3154A4), style = MaterialTheme.typography.headlineLarge)
-            Spacer(Modifier.height(10.dp))
-            Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(4.dp))
-            Text(message, color = Color(0xFF64748B), style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-@Composable
 private fun SettingsScreen(
     selectedChurch: ZionChurch?,
     churches: List<ZionChurch>,
-    pushStatus: String,
-    onChurchSelected: (ZionChurch) -> Unit,
-    onOpenNotificationSettings: () -> Unit
+    onChurchSelected: (ZionChurch) -> Unit
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Settings", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("About Zion", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(Modifier.padding(16.dp)) {
                 Text("Your church", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -881,15 +1193,24 @@ private fun SettingsScreen(
         }
         Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(Modifier.padding(16.dp)) {
-                Text("Saved content", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Your saved library is stored only on this device.", color = Color(0xFF64748B))
+                Text("Zion Gospel Ministries", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Songs, Scripture, media, church events and community.", color = Color(0xFF64748B))
+                Spacer(Modifier.height(6.dp))
+                Text("Version 1.0", color = Color(0xFF64748B))
             }
         }
-        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
-            Column(Modifier.padding(16.dp)) {
-                Text("About Zion", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Zion Gospel Ministries · Version 1.0", color = Color(0xFF64748B))
-            }
+    }
+}
+
+@Composable
+private fun EmptyState(title: String, message: String) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("✦", color = Color(0xFF3154A4), style = MaterialTheme.typography.headlineLarge)
+            Spacer(Modifier.height(10.dp))
+            Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(message, color = Color(0xFF64748B), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
