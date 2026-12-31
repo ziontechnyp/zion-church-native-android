@@ -1,39 +1,39 @@
-# Zion Church — Kotlin / Jetpack Compose Android starter + web companion
+# Zion Church — Native Android app
 
-This project contains a pure native Android starter (Kotlin + Jetpack Compose) and a
-separate responsive website for iPhone/iPad users.
+The Android application is built with Kotlin and Jetpack Compose (not a WebView wrapper).
+It connects to the Zion Church Cloudflare API and Firebase Cloud Messaging.
 
-## Android APK through GitHub Actions
+## Current native app features
 
-1. Put these files in a GitHub repository and push them to its `main` branch.
-2. Open the repository's **Actions** tab.
-3. Select **Build Zion Church Android APK**.
-4. Open a successful run and download the `zion-church-debug-apk` artifact.
-5. Extract the ZIP to find the `.apk` file.
+- Native Home screen with church selection.
+- Church-specific published Songs, Encouragement/Quotes and Events.
+- Opens published song audio/video links with the device's installed media apps.
+- Notification permission requested through Android's system dialog on first launch.
+- Firebase push-token registration for the selected church.
+- Settings screen for church selection and Android notification settings.
+- Notification taps return to the Zion app.
 
-The workflow runs on `ubuntu-latest`, installs JDK 17 and Android SDK API 36,
-creates the Gradle wrapper on the runner, and executes `./gradlew assembleDebug`.
-No Android Studio installation is required on your computer.
+## Build a testing APK
 
-**Important:** this produces a debug/testing APK. Google Play distribution requires
-a signed release build, a protected signing key, Play Console setup, and store
-compliance work.
+1. Open the repository's **Actions** tab.
+2. Select **Build Zion Church Android APK**.
+3. Open the latest successful run.
+4. Download the `zion-church-debug-apk` artifact and extract the APK.
 
-## iPhone/iPad website
+The workflow installs JDK 17 and Android SDK API 36 and runs `assembleDebug`.
+No Android Studio installation is required.
 
-1. In GitHub, open **Settings → Pages**.
-2. Set the publishing source to **GitHub Actions**.
-3. Push a change under `web/`, or manually run **Deploy Zion Church Web Companion**.
-4. Open the Pages URL in Safari on iPhone/iPad.
-
-The `/web` folder is a website, not a native iOS application and not an App Store
-build. A native iOS app needs a separate iOS project and Apple signing.
+**Important:** this is a debug/testing APK, not a Play Store release. A production release still needs a protected signing key, release build configuration, privacy/data-safety review, Play Console setup and device testing.
 
 ## Package identity
 
-The Android package/application ID is `com.ziontechnyp.churchplatform`.
-This keeps the package identity selected for the Zion Church Firebase app.
+Android application ID: `com.ziontechnyp.churchplatform`.
 
-The starter intentionally does not overwrite an existing project automatically.
-Merge the files carefully if putting them into a repository that already contains
-an application or GitHub Actions workflows.
+## Backend
+
+The app uses the public API hosted at:
+`https://church-management-platform-api.zion-church-admin.workers.dev`
+
+Published content is returned by `/api/public/content`; active churches are returned by `/api/public/churches`. Push registration uses `/api/push/register`.
+
+Do not commit service-account private keys, admin passwords or other secrets to this repository.
