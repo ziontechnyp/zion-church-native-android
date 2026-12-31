@@ -17,12 +17,23 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 data class ZionChurch(
     val id: String,
     val name: String,
     val city: String,
     val state: String
+)
+
+data class ZionContentItem(
+    val id: String,
+    val title: String,
+    val subtitle: String = "",
+    val body: String = "",
+    val venue: String = "",
+    val audioUrl: String = "",
+    val videoUrl: String = ""
 )
 
 internal object ZionApi {
@@ -38,15 +49,43 @@ internal object ZionApi {
                 val id = item.optString("id")
                 val name = item.optString("name")
                 if (id.isNotBlank() && name.isNotBlank()) {
-                    add(
-                        ZionChurch(
-                            id = id,
-                            name = name,
-                            city = item.optString("city"),
-                            state = item.optString("state")
-                        )
-                    )
+                    add(ZionChurch(id, name, item.optString("city"), item.optString("state")))
                 }
+            }
+        }
+    }
+
+    fun fetchContent(type: String, churchId: String): List<ZionContentItem> {
+        val query = "?type=${encode(type)}&church_id=${encode(churchId)}&limit=100"
+        val response = request("/api/public/content$query", "GET")
+        val array = response.optJSONArray("items") ?: return emptyList()
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val content = when (type) {
+                    "songs" -> ZionContentItem(
+                        id = item.optString("id"),
+                        title = item.optString("title"),
+                        subtitle = item.optString("language"),
+                        body = item.optString("lyrics"),
+                        audioUrl = item.optString("audio_url"),
+                        videoUrl = item.optString("video_url")
+                    )
+                    "quotes" -> ZionContentItem(
+                        id = item.optString("id"),
+                        title = item.optString("quote_text"),
+                        subtitle = item.optString("author"),
+                    )
+                    "events" -> ZionContentItem(
+                        id = item.optString("id"),
+                        title = item.optString("title"),
+                        subtitle = item.optString("start_at"),
+                        body = item.optString("description"),
+                        venue = item.optString("venue")
+                    )
+                    else -> null
+                }
+                if (content != null && content.title.isNotBlank()) add(content)
             }
         }
     }
@@ -60,6 +99,8 @@ internal object ZionApi {
         request("/api/push/register", "POST", body)
     }
 
+    private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
+
     private fun request(path: String, method: String, body: JSONObject? = null): JSONObject {
         val connection = (URL(BASE_URL + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
@@ -71,14 +112,12 @@ internal object ZionApi {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
         }
-
         try {
             if (body != null) {
                 connection.outputStream.use { output ->
                     output.write(body.toString().toByteArray(Charsets.UTF_8))
                 }
             }
-
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
@@ -119,9 +158,7 @@ class ZionMessagingService : FirebaseMessagingService() {
         if (!churchId.isNullOrBlank() && canReceiveNotifications()) {
             Thread {
                 runCatching { ZionApi.registerPushToken(token, churchId) }
-                    .onSuccess {
-                        preferences.edit().putString(KEY_FCM_TOKEN, token).apply()
-                    }
+                    .onSuccess { preferences.edit().putString(KEY_FCM_TOKEN, token).apply() }
             }.start()
         }
     }
@@ -133,22 +170,14 @@ class ZionMessagingService : FirebaseMessagingService() {
                     this,
                     Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
-
-        return runtimePermissionGranted &&
-            NotificationManagerCompat.from(this).areNotificationsEnabled()
+        return runtimePermissionGranted && NotificationManagerCompat.from(this).areNotificationsEnabled()
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        val title = message.notification?.title
-            ?: message.data["title"]
-            ?: "Zion Church"
-        val body = message.notification?.body
-            ?: message.data["body"]
-            ?: "You have a new church update."
-
+        val title = message.notification?.title ?: message.data["title"] ?: "Zion Church"
+        val body = message.notification?.body ?: message.data["body"] ?: "You have a new church update."
         ZionNotificationChannels.create(this)
-
         if (!canReceiveNotifications()) return
 
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
@@ -163,7 +192,6 @@ class ZionMessagingService : FirebaseMessagingService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }
-
         val notification = NotificationCompat.Builder(this, ZionNotificationChannels.CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
@@ -173,7 +201,6 @@ class ZionMessagingService : FirebaseMessagingService() {
             .setAutoCancel(true)
             .apply { if (pendingIntent != null) setContentIntent(pendingIntent) }
             .build()
-
         NotificationManagerCompat.from(this).notify(
             (System.currentTimeMillis() and 0x7fffffff).toInt(),
             notification
