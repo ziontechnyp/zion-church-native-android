@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -34,19 +33,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
-    private var pendingChurchId: String? = null
 
-    private var pushStatus by mutableStateOf("Choose your church, then enable notifications.")
+    private var pushStatus by mutableStateOf("Preparing notifications…")
     private var notificationDestination by mutableStateOf<String?>(null)
+    private var selectedChurchId by mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,27 +53,29 @@ class MainActivity : ComponentActivity() {
         ZionNotificationChannels.create(this)
         readNotificationIntent(intent)
 
+        selectedChurchId = getSharedPreferences(
+            ZionMessagingService.PREFERENCES,
+            MODE_PRIVATE
+        ).getString(ZionMessagingService.KEY_CHURCH_ID, "").orEmpty()
+
         notificationPermissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-            val churchId = pendingChurchId
-            pendingChurchId = null
-            if (granted && churchId != null) {
-                registerPushToken(churchId)
-            } else if (!granted) {
-                pushStatus = "Notifications are disabled. You can enable them later in Android Settings."
+            if (granted) {
+                pushStatus = "Notifications allowed. Connecting this device…"
+                if (selectedChurchId.isNotBlank()) {
+                    registerPushToken(selectedChurchId)
+                } else {
+                    pushStatus = "Notifications allowed. Select your church to finish setup."
+                }
+            } else {
+                pushStatus = "Notifications are off. You can allow them in Android app settings."
             }
         }
 
         setContent {
             MaterialTheme {
                 var churches by remember { mutableStateOf(emptyList<ZionChurch>()) }
-                var selectedChurchId by remember {
-                    mutableStateOf(
-                        getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
-                            .getString(ZionMessagingService.KEY_CHURCH_ID, "").orEmpty()
-                    )
-                }
                 var loadingMessage by remember { mutableStateOf("Loading churches…") }
 
                 LaunchedEffect(Unit) {
@@ -84,10 +85,12 @@ class MainActivity : ComponentActivity() {
                         loadingMessage = if (loaded.isEmpty()) {
                             "No active churches were returned by the server."
                         } else {
-                            "Select your church to receive its announcements."
+                            "Choose your church to receive its announcements."
                         }
                         if (selectedChurchId.isNotBlank() && loaded.none { it.id == selectedChurchId }) {
                             selectedChurchId = ""
+                        } else if (selectedChurchId.isNotBlank() && canReceiveNotifications()) {
+                            registerPushToken(selectedChurchId)
                         }
                     } catch (error: Exception) {
                         loadingMessage = "Couldn't load churches: ${error.message ?: "network error"}"
@@ -106,17 +109,25 @@ class MainActivity : ComponentActivity() {
                             .edit()
                             .putString(ZionMessagingService.KEY_CHURCH_ID, church.id)
                             .apply()
-                        pushStatus = "Church selected: ${church.name}. Enable notifications to register this device."
-                    },
-                    onEnableNotifications = {
-                        if (selectedChurchId.isBlank()) {
-                            pushStatus = "Please select your church first."
+
+                        if (canReceiveNotifications()) {
+                            registerPushToken(church.id)
                         } else {
-                            enableNotifications(selectedChurchId)
+                            pushStatus = "Church selected: ${church.name}. Notifications are currently off; allow them in Android app settings."
                         }
                     }
                 )
             }
+        }
+
+        // Show Android's native notification permission dialog automatically on first launch.
+        window.decorView.postDelayed({ requestNotificationPermissionOnFirstLaunch() }, 700)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (selectedChurchId.isNotBlank() && canReceiveNotifications()) {
+            registerPushToken(selectedChurchId)
         }
     }
 
@@ -124,6 +135,39 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         readNotificationIntent(intent)
+    }
+
+    private fun requestNotificationPermissionOnFirstLaunch() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || canReceiveNotifications()) {
+            if (selectedChurchId.isNotBlank()) registerPushToken(selectedChurchId)
+            return
+        }
+
+        val preferences = getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
+        val alreadyPrompted = preferences.getBoolean(
+            ZionMessagingService.KEY_NOTIFICATION_PROMPTED,
+            false
+        )
+        if (!alreadyPrompted) {
+            preferences.edit()
+                .putBoolean(ZionMessagingService.KEY_NOTIFICATION_PROMPTED, true)
+                .apply()
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            pushStatus = "Notifications are off. You can allow them in Android app settings."
+        }
+    }
+
+    private fun canReceiveNotifications(): Boolean {
+        val runtimePermissionGranted =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+
+        return runtimePermissionGranted &&
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
     }
 
     private fun readNotificationIntent(source: Intent?) {
@@ -140,20 +184,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun enableNotifications(churchId: String) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            pendingChurchId = churchId
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            return
-        }
-        registerPushToken(churchId)
-    }
-
     private fun registerPushToken(churchId: String) {
-        pushStatus = "Connecting to Firebase…"
+        if (!canReceiveNotifications()) return
+
+        pushStatus = "Connecting this device to ${churchId}…"
         FirebaseMessaging.getInstance().token
             .addOnCompleteListener { task ->
                 if (!task.isSuccessful) {
@@ -172,7 +206,7 @@ class MainActivity : ComponentActivity() {
                             .putString(ZionMessagingService.KEY_CHURCH_ID, churchId)
                             .apply()
                         runOnUiThread {
-                            pushStatus = "Notifications are enabled for your selected church on this device."
+                            pushStatus = "Notifications are on for your selected church."
                         }
                     } catch (error: Exception) {
                         runOnUiThread {
@@ -191,8 +225,7 @@ private fun ZionChurchScreen(
     loadingMessage: String,
     pushStatus: String,
     notificationDestination: String?,
-    onChurchSelected: (ZionChurch) -> Unit,
-    onEnableNotifications: () -> Unit
+    onChurchSelected: (ZionChurch) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val selectedChurch = churches.firstOrNull { it.id == selectedChurchId }
@@ -261,15 +294,6 @@ private fun ZionChurchScreen(
             }
 
             Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = onEnableNotifications,
-                enabled = selectedChurch != null,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Enable notifications")
-            }
-
-            Spacer(Modifier.height(12.dp))
             Text(pushStatus, style = MaterialTheme.typography.bodyMedium)
 
             notificationDestination?.let {
@@ -279,7 +303,7 @@ private fun ZionChurchScreen(
 
             Spacer(Modifier.height(24.dp))
             Text(
-                "Notifications are optional. You can change this permission in your device settings.",
+                "You can change notification permission anytime in Android app settings.",
                 style = MaterialTheme.typography.bodySmall
             )
         }
