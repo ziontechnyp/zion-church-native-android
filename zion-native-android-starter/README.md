@@ -1,17 +1,25 @@
 # Zion Church — Native Android app
 
-The Android application is built with Kotlin and Jetpack Compose (not a WebView wrapper).
-It connects to the Zion Church Cloudflare API and Firebase Cloud Messaging.
+This project builds a native Android user app using Kotlin and Jetpack Compose (not a WebView wrapper).
 
-## Current native app features
+## Available app features
 
-- Native Home screen with church selection.
+- Home screen and church selection; the selected church is remembered on the device.
 - Church-specific published Songs, Encouragement/Quotes and Events.
-- Opens published song audio/video links with the device's installed media apps.
-- Notification permission requested through Android's system dialog on first launch.
-- Firebase push-token registration for the selected church.
-- Settings screen for church selection and Android notification settings.
-- Notification taps return to the Zion app.
+- Search and refresh for published content.
+- Previously loaded public content is cached on the device for offline viewing.
+- Save, open, share and remove content in a private on-device Saved Library.
+- Song lyrics with audio and video links opened using supported apps on the device.
+- Local event reminders scheduled for about 30 minutes before event start; reminders can be cancelled.
+- Firebase Cloud Messaging, first-launch Android notification permission and church-specific device registration.
+- Notification taps route to the matching app section.
+- Android Back navigation returns from a section to Home; at Home, press Back once for an exit prompt and again within two seconds to close.
+
+## Backend boundary
+
+The app currently connects to the public Cloudflare API for active churches, published songs, encouragement and events, plus Firebase push-token registration.
+
+The current backend does not expose public end-user account/profile, prayer-request submission, quiz-taking, Bible verse or audiobook APIs. These must be added as dedicated, secure backend workflows before those features can be enabled in the app. Private member and attendance data is not exposed to the public app.
 
 ## Build a testing APK
 
@@ -21,19 +29,11 @@ It connects to the Zion Church Cloudflare API and Firebase Cloud Messaging.
 4. Download the `zion-church-debug-apk` artifact and extract the APK.
 
 The workflow installs JDK 17 and Android SDK API 36 and runs `assembleDebug`.
-No Android Studio installation is required.
 
-**Important:** this is a debug/testing APK, not a Play Store release. A production release still needs a protected signing key, release build configuration, privacy/data-safety review, Play Console setup and device testing.
+**Important:** this is a debug/testing APK, not a Play Store release. A production release still needs release signing, protected signing-key storage, policy/privacy review, Play Console setup and real-device testing.
 
 ## Package identity
 
 Android application ID: `com.ziontechnyp.churchplatform`.
-
-## Backend
-
-The app uses the public API hosted at:
-`https://church-management-platform-api.zion-church-admin.workers.dev`
-
-Published content is returned by `/api/public/content`; active churches are returned by `/api/public/churches`. Push registration uses `/api/push/register`.
 
 Do not commit service-account private keys, admin passwords or other secrets to this repository.
