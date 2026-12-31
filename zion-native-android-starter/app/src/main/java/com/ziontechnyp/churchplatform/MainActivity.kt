@@ -147,7 +147,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(pendingNotificationTab, pendingNotificationChurchId, churches) {
+                LaunchedEffect(pendingNotificationTab, pendingNotificationChurchId, churches, loadingChurches) {
+                    if (loadingChurches || pendingNotificationTab == null) return@LaunchedEffect
                     val targetChurch = pendingNotificationChurchId
                     if (!targetChurch.isNullOrBlank() && churches.any { it.id == targetChurch }) {
                         selectedChurchId = targetChurch
