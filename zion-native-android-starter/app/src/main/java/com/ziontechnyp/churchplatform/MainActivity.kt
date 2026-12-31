@@ -579,10 +579,10 @@ private fun HomeScreen(
         } else {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("Your church updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Your church", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
-                    Text(pushStatus, style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = onOpenNotificationSettings) { Text("Notification settings") }
+                    Text("You are connected to ${selectedChurch?.name ?: "your selected church"}.")
+                    Text("Published church content and updates will appear here.")
                 }
             }
         }
@@ -877,14 +877,6 @@ private fun SettingsScreen(
                 Text(selectedChurch?.name ?: "No church selected")
                 Spacer(Modifier.height(10.dp))
                 ChurchPicker(churches, selectedChurch, onChurchSelected)
-            }
-        }
-        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
-            Column(Modifier.padding(16.dp)) {
-                Text("Notifications", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Text(pushStatus, style = MaterialTheme.typography.bodyMedium)
-                TextButton(onClick = onOpenNotificationSettings) { Text("Manage notification permission") }
             }
         }
         Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
