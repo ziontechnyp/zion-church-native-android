@@ -30,7 +30,14 @@ data class ZionChurch(
     val id: String,
     val name: String,
     val city: String,
-    val state: String
+    val state: String,
+    val addressLine1: String = "",
+    val addressLine2: String = "",
+    val postalCode: String = "",
+    val country: String = "",
+    val website: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null
 )
 
 data class ZionContentItem(
@@ -43,7 +50,14 @@ data class ZionContentItem(
     val videoUrl: String = "",
     val startAt: String = "",
     val type: String = "",
-    val churchId: String = ""
+    val churchId: String = "",
+    val coverImageUrl: String = "",
+    val externalUrl: String = "",
+    val durationSeconds: Long? = null,
+    val activityType: String = "",
+    val questionText: String = "",
+    val answerOptions: List<String> = emptyList(),
+    val gameStyle: String = ""
 )
 
 internal object ZionApi {
@@ -59,7 +73,21 @@ internal object ZionApi {
                 val id = item.optString("id")
                 val name = item.optString("name")
                 if (id.isNotBlank() && name.isNotBlank()) {
-                    add(ZionChurch(id, name, item.optString("city"), item.optString("state")))
+                    add(
+                        ZionChurch(
+                            id = id,
+                            name = name,
+                            city = item.optString("city"),
+                            state = item.optString("state"),
+                            addressLine1 = item.optString("address_line1"),
+                            addressLine2 = item.optString("address_line2"),
+                            postalCode = item.optString("postal_code"),
+                            country = item.optString("country"),
+                            website = item.optString("website"),
+                            latitude = if (item.isNull("latitude")) null else item.optDouble("latitude"),
+                            longitude = if (item.isNull("longitude")) null else item.optDouble("longitude")
+                        )
+                    )
                 }
             }
         }
@@ -89,6 +117,49 @@ internal object ZionApi {
                         venue = item.optString("venue"), startAt = item.optString("start_at"),
                         type = type, churchId = churchId
                     )
+                    "verses" -> ZionContentItem(
+                        id = item.optString("id"), title = item.optString("reference"),
+                        subtitle = item.optString("verse_date"), body = item.optString("text"),
+                        type = type, churchId = churchId
+                    )
+                    "quizzes" -> {
+                        val options = item.optJSONArray("answer_options")?.let { array ->
+                            buildList { for (i in 0 until array.length()) add(array.optString(i)) }
+                        } ?: emptyList()
+                        ZionContentItem(
+                            id = item.optString("id"), title = item.optString("title"),
+                            subtitle = item.optString("activity_type"), body = item.optString("description"),
+                            type = type, churchId = churchId, activityType = item.optString("activity_type"),
+                            questionText = item.optString("question_text"), answerOptions = options,
+                            gameStyle = item.optString("game_style"), startAt = item.optString("starts_at")
+                        )
+                    }
+                    "audiobooks" -> ZionContentItem(
+                        id = item.optString("id"), title = item.optString("title"),
+                        subtitle = item.optString("author").ifBlank { item.optString("language") },
+                        body = item.optString("description"),
+                        audioUrl = item.optString("media_url").ifBlank { item.optString("external_url") },
+                        coverImageUrl = item.optString("cover_image_url"),
+                        externalUrl = item.optString("external_url"),
+                        durationSeconds = if (item.isNull("duration_seconds")) null else item.optLong("duration_seconds"),
+                        type = type, churchId = churchId
+                    )
+                    "videos" -> ZionContentItem(
+                        id = item.optString("id"), title = item.optString("title"),
+                        subtitle = item.optString("author").ifBlank { item.optString("language") },
+                        body = item.optString("description"),
+                        videoUrl = item.optString("external_url").ifBlank { item.optString("media_url") },
+                        coverImageUrl = item.optString("cover_image_url"),
+                        externalUrl = item.optString("external_url"),
+                        durationSeconds = if (item.isNull("duration_seconds")) null else item.optLong("duration_seconds"),
+                        type = type, churchId = churchId
+                    )
+                    "groups" -> ZionContentItem(
+                        id = item.optString("id"), title = item.optString("name"),
+                        subtitle = listOf(item.optString("meeting_day"), item.optString("meeting_time"))
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                        body = item.optString("description"), type = type, churchId = churchId
+                    )
                     else -> null
                 }
                 if (content != null && content.title.isNotBlank()) add(content)
@@ -100,6 +171,20 @@ internal object ZionApi {
         if (token.length < 40) throw IOException("Firebase returned an invalid registration token.")
         val body = JSONObject().put("platform", "android").put("token", token).put("church_id", churchId)
         request("/api/push/register", "POST", body)
+    }
+
+    fun submitQuiz(quizId: String, answer: String, participantName: String = ""): JSONObject {
+        val body = JSONObject().put("answer", answer).put("participant_name", participantName)
+        return request("/api/public/quizzes/${encode(quizId)}/submit", "POST", body)
+    }
+
+    fun submitPrayerRequest(churchId: String, requestText: String, displayName: String, isPrivate: Boolean): JSONObject {
+        val body = JSONObject()
+            .put("church_id", churchId)
+            .put("request_text", requestText)
+            .put("display_name", displayName)
+            .put("is_private", isPrivate)
+        return request("/api/public/prayer-requests", "POST", body)
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
