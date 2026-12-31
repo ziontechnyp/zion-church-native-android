@@ -63,12 +63,12 @@ import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class ZionTab(val label: String) {
-    HOME("Home"),
-    LIBRARY("Library"),
-    EVENTS("Events"),
-    SAVED("Saved"),
-    SETTINGS("Settings")
+private enum class ZionTab(val label: String, val symbol: String) {
+    HOME("Home", "⌂"),
+    LIBRARY("Library", "♫"),
+    EVENTS("Events", "▣"),
+    SAVED("Saved", "♡"),
+    SETTINGS("Settings", "⚙")
 }
 
 class MainActivity : ComponentActivity() {
@@ -446,7 +446,7 @@ private fun ZionApp(
                     NavigationBarItem(
                         selected = activeTab == tab,
                         onClick = { onTabSelected(tab) },
-                        icon = { Text(tab.label.take(1), fontWeight = FontWeight.Bold) },
+                        icon = { Text(tab.symbol, fontWeight = FontWeight.Bold) },
                         label = { Text(tab.label, maxLines = 1) }
                     )
                 }
