@@ -22,7 +22,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.time.ZoneId
 
 data class ZionChurch(
     val id: String,
@@ -258,8 +260,17 @@ internal object ZionNotificationChannels {
 internal object ZionEventReminders {
     fun schedule(context: Context, item: ZionContentItem) {
         val startMillis = runCatching {
-            try { Instant.parse(item.startAt).toEpochMilli() }
-            catch (_: Exception) { OffsetDateTime.parse(item.startAt).toInstant().toEpochMilli() }
+            val raw = item.startAt.trim()
+            try {
+                Instant.parse(raw).toEpochMilli()
+            } catch (_: Exception) {
+                try {
+                    OffsetDateTime.parse(raw).toInstant().toEpochMilli()
+                } catch (_: Exception) {
+                    LocalDateTime.parse(raw.replace(" ", "T"))
+                        .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                }
+            }
         }.getOrElse { throw IllegalArgumentException("This event has no valid start date.") }
         val triggerAt = startMillis - 30L * 60L * 1000L
         if (triggerAt <= System.currentTimeMillis()) {
