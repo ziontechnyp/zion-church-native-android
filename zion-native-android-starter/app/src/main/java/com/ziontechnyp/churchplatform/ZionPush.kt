@@ -116,7 +116,7 @@ class ZionMessagingService : FirebaseMessagingService() {
         super.onNewToken(token)
         val preferences = getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         val churchId = preferences.getString(KEY_CHURCH_ID, null)
-        if (!churchId.isNullOrBlank()) {
+        if (!churchId.isNullOrBlank() && canReceiveNotifications()) {
             Thread {
                 runCatching { ZionApi.registerPushToken(token, churchId) }
                     .onSuccess {
@@ -124,6 +124,18 @@ class ZionMessagingService : FirebaseMessagingService() {
                     }
             }.start()
         }
+    }
+
+    private fun canReceiveNotifications(): Boolean {
+        val runtimePermissionGranted =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+
+        return runtimePermissionGranted &&
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
@@ -137,12 +149,7 @@ class ZionMessagingService : FirebaseMessagingService() {
 
         ZionNotificationChannels.create(this)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
+        if (!canReceiveNotifications()) return
 
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -177,5 +184,6 @@ class ZionMessagingService : FirebaseMessagingService() {
         const val PREFERENCES = "zion_device_settings"
         const val KEY_CHURCH_ID = "selected_church_id"
         const val KEY_FCM_TOKEN = "firebase_messaging_token"
+        const val KEY_NOTIFICATION_PROMPTED = "notification_permission_prompted"
     }
 }
