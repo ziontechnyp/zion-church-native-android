@@ -811,6 +811,20 @@ private fun SavedScreen(
                             }
                             Text(typeLabel, color = Color(0xFF3154A4), style = MaterialTheme.typography.labelMedium)
                             Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (item.body.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(item.body, style = MaterialTheme.typography.bodyMedium, maxLines = 5,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                            if (item.subtitle.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(item.subtitle, style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF64748B))
+                            }
+                            if (item.venue.isNotBlank()) {
+                                Text("Venue: ${item.venue}", style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF64748B))
+                            }
                             churches.firstOrNull { it.id == item.churchId }?.let {
                                 Text(it.name, style = MaterialTheme.typography.bodySmall, color = Color(0xFF64748B))
                             }
