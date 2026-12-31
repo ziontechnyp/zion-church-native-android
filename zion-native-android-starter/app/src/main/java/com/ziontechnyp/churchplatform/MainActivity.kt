@@ -320,6 +320,8 @@ class MainActivity : ComponentActivity() {
         val uri = runCatching { Uri.parse(link) }.getOrNull() ?: return
         val tab = uri.getQueryParameter("tab") ?: "home"
         notificationDestination = "Opened from a notification: ${tab.replaceFirstChar { it.uppercase() }}"
+        pendingNotificationTab = tab
+        pendingNotificationChurchId = uri.getQueryParameter("church_id")
     }
 
     private fun registerPushToken(churchId: String) {
@@ -530,9 +532,6 @@ private fun HomeScreen(
         Text("Explore", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HomeTile("♫", "Songs", "Worship and lyrics", Modifier.weight(1f)) {
-                onTabSelected(ZionTab.LIBRARY)
-            }
-            HomeTile("✦", "Encouragement", "Words for each day", Modifier.weight(1f)) {
                 onLibraryTypeSelected("songs")
                 onTabSelected(ZionTab.LIBRARY)
             }
