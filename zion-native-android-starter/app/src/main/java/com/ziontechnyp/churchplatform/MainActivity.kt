@@ -174,12 +174,26 @@ class MainActivity : ComponentActivity() {
                         contentLoading = true
                         contentError = null
                         try {
-                            content = withContext(Dispatchers.IO) {
+                            val loaded = withContext(Dispatchers.IO) {
                                 ZionApi.fetchContent(type, selectedChurchId, searchQuery.trim())
                             }
+                            content = loaded
+                            ZionSavedLibrary.cacheContent(
+                                this@MainActivity, selectedChurchId, type, searchQuery.trim(), loaded
+                            )
+                            notice = null
                         } catch (error: Exception) {
-                            content = emptyList()
-                            contentError = error.message ?: "Couldn't load content"
+                            val cached = ZionSavedLibrary.cachedContent(
+                                this@MainActivity, selectedChurchId, type, searchQuery.trim()
+                            )
+                            if (cached != null) {
+                                content = cached
+                                contentError = null
+                                notice = "Offline mode: showing previously loaded content."
+                            } else {
+                                content = emptyList()
+                                contentError = error.message ?: "Couldn't load content"
+                            }
                         } finally {
                             contentLoading = false
                         }
