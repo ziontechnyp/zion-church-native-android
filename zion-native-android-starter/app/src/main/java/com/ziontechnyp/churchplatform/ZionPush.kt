@@ -222,65 +222,87 @@ internal object ZionSavedLibrary {
     private const val PREFS = "zion_device_settings"
     private const val KEY = "saved_content_v1"
 
+    private fun toJson(item: ZionContentItem): JSONObject {
+        val options = JSONArray()
+        item.answerOptions.forEach { options.put(it) }
+        return JSONObject()
+            .put("id", item.id)
+            .put("title", item.title)
+            .put("subtitle", item.subtitle)
+            .put("body", item.body)
+            .put("venue", item.venue)
+            .put("audio_url", item.audioUrl)
+            .put("video_url", item.videoUrl)
+            .put("start_at", item.startAt)
+            .put("type", item.type)
+            .put("church_id", item.churchId)
+            .put("cover_image_url", item.coverImageUrl)
+            .put("external_url", item.externalUrl)
+            .put("duration_seconds", item.durationSeconds ?: JSONObject.NULL)
+            .put("activity_type", item.activityType)
+            .put("question_text", item.questionText)
+            .put("answer_options", options)
+            .put("game_style", item.gameStyle)
+    }
+
+    private fun fromJson(item: JSONObject): ZionContentItem {
+        val options = item.optJSONArray("answer_options")?.let { array ->
+            buildList { for (i in 0 until array.length()) add(array.optString(i)) }
+        } ?: emptyList()
+        return ZionContentItem(
+            id = item.optString("id"),
+            title = item.optString("title"),
+            subtitle = item.optString("subtitle"),
+            body = item.optString("body"),
+            venue = item.optString("venue"),
+            audioUrl = item.optString("audio_url"),
+            videoUrl = item.optString("video_url"),
+            startAt = item.optString("start_at"),
+            type = item.optString("type"),
+            churchId = item.optString("church_id"),
+            coverImageUrl = item.optString("cover_image_url"),
+            externalUrl = item.optString("external_url"),
+            durationSeconds = if (item.isNull("duration_seconds")) null else item.optLong("duration_seconds"),
+            activityType = item.optString("activity_type"),
+            questionText = item.optString("question_text"),
+            answerOptions = options,
+            gameStyle = item.optString("game_style")
+        )
+    }
+
+    private fun readArray(raw: String): List<ZionContentItem> {
+        val array = JSONArray(raw)
+        return buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                add(fromJson(item))
+            }
+        }
+    }
+
+    private fun writeArray(context: Context, key: String, items: List<ZionContentItem>) {
+        val array = JSONArray()
+        items.forEach { array.put(toJson(it)) }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(key, array.toString()).apply()
+    }
+
     fun load(context: Context): List<ZionContentItem> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "[]") ?: "[]"
-        return runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val item = array.optJSONObject(i) ?: continue
-                    add(
-                        ZionContentItem(
-                            id = item.optString("id"), title = item.optString("title"),
-                            subtitle = item.optString("subtitle"), body = item.optString("body"),
-                            venue = item.optString("venue"), audioUrl = item.optString("audio_url"),
-                            videoUrl = item.optString("video_url"), startAt = item.optString("start_at"),
-                            type = item.optString("type"), churchId = item.optString("church_id")
-                        )
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
+        return runCatching { readArray(raw) }.getOrDefault(emptyList())
     }
 
     fun isSaved(context: Context, item: ZionContentItem): Boolean =
         load(context).any { it.id == item.id && it.type == item.type && it.churchId == item.churchId }
 
     fun cacheContent(context: Context, churchId: String, type: String, query: String, items: List<ZionContentItem>) {
-        val array = JSONArray()
-        items.forEach { item ->
-            array.put(
-                JSONObject()
-                    .put("id", item.id).put("title", item.title).put("subtitle", item.subtitle)
-                    .put("body", item.body).put("venue", item.venue)
-                    .put("audio_url", item.audioUrl).put("video_url", item.videoUrl)
-                    .put("start_at", item.startAt).put("type", item.type).put("church_id", item.churchId)
-            )
-        }
         val key = "public_content_cache_${churchId}_${type}_${query.hashCode()}"
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(key, array.toString()).apply()
+        writeArray(context, key, items)
     }
 
     fun cachedContent(context: Context, churchId: String, type: String, query: String): List<ZionContentItem>? {
         val key = "public_content_cache_${churchId}_${type}_${query.hashCode()}"
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null) ?: return null
-        return runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val item = array.optJSONObject(i) ?: continue
-                    add(
-                        ZionContentItem(
-                            id = item.optString("id"), title = item.optString("title"),
-                            subtitle = item.optString("subtitle"), body = item.optString("body"),
-                            venue = item.optString("venue"), audioUrl = item.optString("audio_url"),
-                            videoUrl = item.optString("video_url"), startAt = item.optString("start_at"),
-                            type = item.optString("type"), churchId = item.optString("church_id")
-                        )
-                    )
-                }
-            }
-        }.getOrNull()
+        return runCatching { readArray(raw) }.getOrNull()
     }
 
     fun toggle(context: Context, item: ZionContentItem): Boolean {
@@ -291,17 +313,7 @@ internal object ZionSavedLibrary {
         }
         val nowSaved = index < 0
         if (nowSaved) current.add(0, item) else current.removeAt(index)
-        val array = JSONArray()
-        current.forEach { saved ->
-            array.put(
-                JSONObject()
-                    .put("id", saved.id).put("title", saved.title).put("subtitle", saved.subtitle)
-                    .put("body", saved.body).put("venue", saved.venue)
-                    .put("audio_url", saved.audioUrl).put("video_url", saved.videoUrl)
-                    .put("start_at", saved.startAt).put("type", saved.type).put("church_id", saved.churchId)
-            )
-        }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, array.toString()).apply()
+        writeArray(context, KEY, current)
         return nowSaved
     }
 
@@ -309,17 +321,7 @@ internal object ZionSavedLibrary {
         val current = load(context).filterNot {
             it.id == item.id && it.type == item.type && it.churchId == item.churchId
         }
-        val array = JSONArray()
-        current.forEach { saved ->
-            array.put(
-                JSONObject()
-                    .put("id", saved.id).put("title", saved.title).put("subtitle", saved.subtitle)
-                    .put("body", saved.body).put("venue", saved.venue)
-                    .put("audio_url", saved.audioUrl).put("video_url", saved.videoUrl)
-                    .put("start_at", saved.startAt).put("type", saved.type).put("church_id", saved.churchId)
-            )
-        }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, array.toString()).apply()
+        writeArray(context, KEY, current)
     }
 }
 
