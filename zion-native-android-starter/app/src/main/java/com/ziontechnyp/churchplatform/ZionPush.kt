@@ -159,6 +159,43 @@ internal object ZionSavedLibrary {
     fun isSaved(context: Context, item: ZionContentItem): Boolean =
         load(context).any { it.id == item.id && it.type == item.type && it.churchId == item.churchId }
 
+    fun cacheContent(context: Context, churchId: String, type: String, query: String, items: List<ZionContentItem>) {
+        val array = JSONArray()
+        items.forEach { item ->
+            array.put(
+                JSONObject()
+                    .put("id", item.id).put("title", item.title).put("subtitle", item.subtitle)
+                    .put("body", item.body).put("venue", item.venue)
+                    .put("audio_url", item.audioUrl).put("video_url", item.videoUrl)
+                    .put("start_at", item.startAt).put("type", item.type).put("church_id", item.churchId)
+            )
+        }
+        val key = "public_content_cache_${churchId}_${type}_${query.hashCode()}"
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(key, array.toString()).apply()
+    }
+
+    fun cachedContent(context: Context, churchId: String, type: String, query: String): List<ZionContentItem>? {
+        val key = "public_content_cache_${churchId}_${type}_${query.hashCode()}"
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null) ?: return null
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    add(
+                        ZionContentItem(
+                            id = item.optString("id"), title = item.optString("title"),
+                            subtitle = item.optString("subtitle"), body = item.optString("body"),
+                            venue = item.optString("venue"), audioUrl = item.optString("audio_url"),
+                            videoUrl = item.optString("video_url"), startAt = item.optString("start_at"),
+                            type = item.optString("type"), churchId = item.optString("church_id")
+                        )
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
     fun toggle(context: Context, item: ZionContentItem): Boolean {
         if (item.id.isBlank()) return false
         val current = load(context).toMutableList()
