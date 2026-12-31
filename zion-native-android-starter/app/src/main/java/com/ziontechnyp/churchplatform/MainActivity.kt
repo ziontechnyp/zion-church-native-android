@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
                 // On Home, the user must press Back twice within two seconds to exit.
                 BackHandler(enabled = true) {
                     if (activeTab != ZionTab.HOME) {
+                        lastHomeBackPressAt = 0L
                         activeTab = ZionTab.HOME
                         searchQuery = ""
                     } else {
@@ -271,6 +272,8 @@ class MainActivity : ComponentActivity() {
                     onOpenNotificationSettings = { openNotificationSettings() },
                     onOpenSavedItem = { item ->
                         selectedChurchId = item.churchId
+                        getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
+                            .edit().putString(ZionMessagingService.KEY_CHURCH_ID, item.churchId).apply()
                         if (item.type == "events") {
                             activeTab = ZionTab.EVENTS
                         } else {
