@@ -75,6 +75,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
     private var pushStatus by mutableStateOf("Preparing notifications…")
     private var notificationDestination by mutableStateOf<String?>(null)
+    private var pendingNotificationTab by mutableStateOf<String?>(null)
+    private var pendingNotificationChurchId by mutableStateOf<String?>(null)
     private var selectedChurchId by mutableStateOf("")
     private var lastHomeBackPressAt = 0L
 
@@ -130,6 +132,11 @@ class MainActivity : ComponentActivity() {
                         if (selectedChurchId.isNotBlank() && churches.none { it.id == selectedChurchId }) {
                             selectedChurchId = ""
                         }
+                        if (selectedChurchId.isBlank() && churches.isNotEmpty()) {
+                            selectedChurchId = churches.first().id
+                            getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
+                                .edit().putString(ZionMessagingService.KEY_CHURCH_ID, selectedChurchId).apply()
+                        }
                         if (selectedChurchId.isNotBlank() && canReceiveNotifications()) {
                             registerPushToken(selectedChurchId)
                         }
@@ -138,6 +145,23 @@ class MainActivity : ComponentActivity() {
                     } finally {
                         loadingChurches = false
                     }
+                }
+
+                LaunchedEffect(pendingNotificationTab, pendingNotificationChurchId, churches) {
+                    val targetChurch = pendingNotificationChurchId
+                    if (!targetChurch.isNullOrBlank() && churches.any { it.id == targetChurch }) {
+                        selectedChurchId = targetChurch
+                        getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
+                            .edit().putString(ZionMessagingService.KEY_CHURCH_ID, targetChurch).apply()
+                    }
+                    when (pendingNotificationTab) {
+                        "events" -> activeTab = ZionTab.EVENTS
+                        "songs" -> { activeTab = ZionTab.LIBRARY; libraryType = "songs" }
+                        "quotes" -> { activeTab = ZionTab.LIBRARY; libraryType = "quotes" }
+                        "home", null -> Unit
+                    }
+                    pendingNotificationTab = null
+                    pendingNotificationChurchId = null
                 }
 
                 LaunchedEffect(selectedChurchId, activeTab, libraryType, searchQuery, refreshCounter) {
@@ -438,7 +462,8 @@ private fun ZionApp(
             when (activeTab) {
                 ZionTab.HOME -> HomeScreen(
                     selectedChurch, churches, loadingChurches, churchError, pushStatus,
-                    notificationDestination, notice, onChurchSelected, onOpenNotificationSettings, onTabSelected
+                    notificationDestination, notice, onChurchSelected, onOpenNotificationSettings, onTabSelected,
+                    onLibraryTypeSelected
                 )
                 ZionTab.LIBRARY -> ContentScreen(
                     title = "Church library", type = libraryType, church = selectedChurch, items = content,
@@ -479,7 +504,8 @@ private fun HomeScreen(
     notice: String?,
     onChurchSelected: (ZionChurch) -> Unit,
     onOpenNotificationSettings: () -> Unit,
-    onTabSelected: (ZionTab) -> Unit
+    onTabSelected: (ZionTab) -> Unit,
+    onLibraryTypeSelected: (String) -> Unit
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -507,6 +533,11 @@ private fun HomeScreen(
                 onTabSelected(ZionTab.LIBRARY)
             }
             HomeTile("✦", "Encouragement", "Words for each day", Modifier.weight(1f)) {
+                onLibraryTypeSelected("songs")
+                onTabSelected(ZionTab.LIBRARY)
+            }
+            HomeTile("✦", "Encouragement", "Words for each day", Modifier.weight(1f)) {
+                onLibraryTypeSelected("quotes")
                 onTabSelected(ZionTab.LIBRARY)
             }
         }
