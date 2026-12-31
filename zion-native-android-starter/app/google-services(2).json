@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "220108586674",
+    "project_id": "zion-church-platform-2027",
+    "storage_bucket": "zion-church-platform-2027.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:220108586674:android:6f10b2414e6a81a598d3ab",
+        "android_client_info": {
+          "package_name": "com.ziontechnyp.churchplatform"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDKhnGa_mMkGiWcbhIohLTlOyM1TEbyQfM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
