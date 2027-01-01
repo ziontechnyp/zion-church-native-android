@@ -36,5 +36,6 @@
             android:name=".ZionReminderReceiver"
             android:enabled="true"
             android:exported="false" />
+            <activity android:name=".ZionMediaPlayerActivity" android:exported="false" />
     </application>
 </manifest>

@@ -1,8 +1,10 @@
 name: Build Zion Church Android APK
+# Re-run CI after fixing media URL nullability in the native player.
+# Also validates member accounts, offline Bible, UPI and embedded media features.
 
 on:
   push:
-    branches: [main, "feature/firebase-android-push"]
+    branches: [main, "feature/firebase-android-push", "feature/member-bible-quiz-upi-release"]
     paths:
       - "zion-native-android-starter/**"
       - ".github/workflows/android-build.yml"

@@ -1,0 +1,251 @@
+package com.ziontechnyp.churchplatform
+
+import android.content.Context
+import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.net.Uri
+import android.os.Bundle
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+private const val MEMBER_PREFS = "zion_member_account"
+private const val MEMBER_TOKEN = "member_session_token"
+private const val API_BASE = "https://church-management-platform-api.zion-church-admin.workers.dev"
+
+data class ZionBibleTranslation(val id:String,val name:String,val language:String,val offline:Boolean)
+data class ZionBibleBook(val id:String,val name:String,val chapters:Int)
+data class ZionBibleVerse(val id:String,val bookId:String,val chapter:Int,val number:Int,val text:String)
+
+internal object ZionMemberApi {
+    fun token(c:Context)=c.getSharedPreferences(MEMBER_PREFS,0).getString(MEMBER_TOKEN,"").orEmpty()
+    fun save(c:Context,t:String){c.getSharedPreferences(MEMBER_PREFS,0).edit().putString(MEMBER_TOKEN,t).apply()}
+    fun clear(c:Context){c.getSharedPreferences(MEMBER_PREFS,0).edit().remove(MEMBER_TOKEN).apply()}
+    private fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
+    fun call(path:String,method:String="GET",body:JSONObject?=null,token:String=""):JSONObject {
+        val c=(URL(API_BASE+path).openConnection() as HttpURLConnection).apply {
+            requestMethod=method;connectTimeout=20000;readTimeout=30000
+            setRequestProperty("Accept","application/json")
+            if(token.isNotBlank())setRequestProperty("Authorization","Bearer "+token)
+            if(body!=null){doOutput=true;setRequestProperty("Content-Type","application/json; charset=utf-8")}
+        }
+        try {
+            if(body!=null)c.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
+            val status=c.responseCode;val stream=if(status in 200..299)c.inputStream else c.errorStream
+            val raw=stream?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}.orEmpty()
+            val json=if(raw.isBlank())JSONObject() else JSONObject(raw)
+            if(status !in 200..299)throw IOException(json.optString("error","HTTP "+status))
+            return json
+        }finally{c.disconnect()}
+    }
+    fun login(email:String,password:String)=call("/api/app/login","POST",JSONObject().put("email",email).put("password",password))
+    fun register(church:String,name:String,email:String,phone:String,password:String)=call("/api/app/register","POST",JSONObject().put("church_id",church).put("name",name).put("email",email).put("phone",phone).put("password",password))
+    fun profile(token:String)=call("/api/app/me",token=token).optJSONObject("user")
+    fun update(token:String,name:String,phone:String)=call("/api/app/me","PATCH",JSONObject().put("name",name).put("phone",phone),token)
+    fun logout(token:String){call("/api/app/logout","POST",JSONObject(),token)}
+    fun translations():List<ZionBibleTranslation>{
+        val a=call("/api/public/bible/translations").optJSONArray("translations")?:JSONArray()
+        return buildList{for(i in 0 until a.length()){val x=a.optJSONObject(i)?:continue;add(ZionBibleTranslation(x.optString("id"),x.optString("name"),x.optString("language"),x.optInt("offline_download_allowed")==1))}}
+    }
+    fun books(id:String):List<ZionBibleBook>{
+        val a=call("/api/public/bible/books?translation_id="+enc(id)).optJSONArray("books")?:JSONArray()
+        return buildList{for(i in 0 until a.length()){val x=a.optJSONObject(i)?:continue;add(ZionBibleBook(x.optString("id"),x.optString("name"),x.optInt("chapter_count",1)))}}
+    }
+    fun verses(a:JSONArray,fallback:String=""):List<ZionBibleVerse>{
+        return buildList{for(i in 0 until a.length()){val x=a.optJSONObject(i)?:continue;add(ZionBibleVerse(x.optString("id"),x.optString("book_id",fallback),x.optInt("chapter_number"),x.optInt("verse_number"),x.optString("verse_text")))}}
+    }
+    fun chapter(t:String,b:String,c:Int)=verses(call("/api/public/bible/chapter?translation_id="+enc(t)+"&book_id="+enc(b)+"&chapter="+c).optJSONArray("verses")?:JSONArray(),b)
+    fun download(t:String,offset:Int)=call("/api/public/bible/download?translation_id="+enc(t)+"&offset="+offset+"&limit=500")
+    fun donation(church:String)=call("/api/public/donation-settings?church_id="+enc(church))
+}
+
+internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.db",null,1){
+    override fun onCreate(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE verses(id TEXT PRIMARY KEY,translation_id TEXT,book_id TEXT,chapter_number INTEGER,verse_number INTEGER,verse_text TEXT)")
+        db.execSQL("CREATE INDEX bible_chapter ON verses(translation_id,book_id,chapter_number,verse_number)")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){}
+    fun save(t:String,vs:List<ZionBibleVerse>){
+        val db=writableDatabase;db.beginTransaction()
+        try{val s=db.compileStatement("INSERT OR REPLACE INTO verses VALUES(?,?,?,?,?,?)");vs.forEach{v->s.clearBindings();s.bindString(1,v.id.ifBlank{t+":"+v.bookId+":"+v.chapter+":"+v.number});s.bindString(2,t);s.bindString(3,v.bookId);s.bindLong(4,v.chapter.toLong());s.bindLong(5,v.number.toLong());s.bindString(6,v.text);s.executeInsert()};db.setTransactionSuccessful()}finally{db.endTransaction()}
+    }
+    fun chapter(t:String,b:String,n:Int):List<ZionBibleVerse>{
+        val c=readableDatabase.rawQuery("SELECT id,book_id,chapter_number,verse_number,verse_text FROM verses WHERE translation_id=? AND book_id=? AND chapter_number=? ORDER BY verse_number",arrayOf(t,b,n.toString()))
+        return c.use{buildList{while(it.moveToNext())add(ZionBibleVerse(it.getString(0),it.getString(1),it.getInt(2),it.getInt(3),it.getString(4)))}}
+    }
+}
+
+@Composable internal fun ZionBibleReaderScreen(){
+    val ctx=LocalContext.current;val scope=rememberCoroutineScope();val store=remember{ZionBibleStore(ctx)}
+    var ts by remember{mutableStateOf(emptyList<ZionBibleTranslation>())};var bs by remember{mutableStateOf(emptyList<ZionBibleBook>())}
+    var tid by remember{mutableStateOf("")};var bid by remember{mutableStateOf("")};var chapter by remember{mutableStateOf(1)}
+    var verses by remember{mutableStateOf(emptyList<ZionBibleVerse>())};var message by remember{mutableStateOf("")}
+    var busy by remember{mutableStateOf(false)};var downloading by remember{mutableStateOf(false)}
+    var tMenu by remember{mutableStateOf(false)};var bMenu by remember{mutableStateOf(false)}
+    LaunchedEffect(Unit){busy=true;try{ts=withContext(Dispatchers.IO){ZionMemberApi.translations()};tid=ts.firstOrNull()?.id.orEmpty()}catch(e:Exception){message=e.message.orEmpty()}finally{busy=false}}
+    LaunchedEffect(tid){if(tid.isNotBlank())try{bs=withContext(Dispatchers.IO){ZionMemberApi.books(tid)};bid=bs.firstOrNull()?.id.orEmpty();chapter=1}catch(e:Exception){message=e.message.orEmpty()}}
+    LaunchedEffect(tid,bid,chapter){if(tid.isNotBlank()&&bid.isNotBlank()){busy=true;try{verses=withContext(Dispatchers.IO){runCatching{ZionMemberApi.chapter(tid,bid,chapter)}.onSuccess{store.save(tid,it)}.getOrElse{err->store.chapter(tid,bid,chapter).ifEmpty{throw err}}}}catch(e:Exception){message=e.message.orEmpty()}finally{busy=false}}}
+    Column(Modifier.fillMaxSize().padding(18.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+        Text("Bible reader",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+        Text("Download an authorised translation to read all its imported verses offline.",color=Color(0xFF64748B))
+        OutlinedButton(onClick={tMenu=true},enabled=ts.isNotEmpty()){Text(ts.firstOrNull{it.id==tid}?.let{it.name+" · "+it.language}?: "Choose translation")}
+        DropdownMenu(expanded=tMenu,onDismissRequest={tMenu=false}){ts.forEach{t->DropdownMenuItem(text={Text(t.name+" · "+t.language)},onClick={tMenu=false;tid=t.id})}}
+        OutlinedButton(onClick={bMenu=true},enabled=bs.isNotEmpty()){Text(bs.firstOrNull{it.id==bid}?.name?: "Choose book")}
+        DropdownMenu(expanded=bMenu,onDismissRequest={bMenu=false}){bs.forEach{b->DropdownMenuItem(text={Text(b.name)},onClick={bMenu=false;bid=b.id;chapter=1})}}
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedButton(onClick={if(chapter>1)chapter--},enabled=chapter>1){Text("Previous")}
+            Text("Chapter "+chapter,Modifier.padding(top=12.dp))
+            OutlinedButton(onClick={if(chapter<(bs.firstOrNull{it.id==bid}?.chapters?:1))chapter++},enabled=chapter<(bs.firstOrNull{it.id==bid}?.chapters?:1)){Text("Next")}
+        }
+        val selected=ts.firstOrNull{it.id==tid}
+        Button(onClick={
+            if(selected?.offline!=true)message="Offline use is not authorised by this translation's licence."
+            else scope.launch{downloading=true;var offset=0;var total=0;var more=true;try{while(more){val page=withContext(Dispatchers.IO){ZionMemberApi.download(tid,offset)};val batch=ZionMemberApi.verses(page.optJSONArray("verses")?:JSONArray());withContext(Dispatchers.IO){store.save(tid,batch)};total+=batch.size;offset=page.optInt("next_offset",offset);more=!page.isNull("next_offset");message="Downloaded "+total+" / "+page.optInt("total")+" verses";if(batch.isEmpty())break};message="Offline Bible ready: "+total+" verses downloaded."}catch(e:Exception){message=e.message.orEmpty()}finally{downloading=false}}
+        },enabled=selected!=null&&!downloading){Text(if(downloading)"Downloading…" else "Download complete Bible for offline use")}
+        if(busy)Text("Loading chapter…")
+        if(message.isNotBlank())Text(message,color=Color(0xFF3154A4),style=MaterialTheme.typography.bodySmall)
+        LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){items(verses,key={it.id}){v->Card(colors=CardDefaults.cardColors(containerColor=Color.White)){Text(v.number.toString()+". "+v.text,Modifier.padding(13.dp))}}}
+    }
+}
+
+@Composable internal fun ZionAccountScreen(churchId:String){
+    val ctx=LocalContext.current;val scope=rememberCoroutineScope();var token by remember{mutableStateOf(ZionMemberApi.token(ctx))}
+    var name by remember{mutableStateOf("")};var email by remember{mutableStateOf("")};var phone by remember{mutableStateOf("")};var password by remember{mutableStateOf("")}
+    var registering by remember{mutableStateOf(false)};var message by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
+    LaunchedEffect(token){if(token.isNotBlank())runCatching{withContext(Dispatchers.IO){ZionMemberApi.profile(token)}}.onSuccess{u->name=u?.optString("name").orEmpty();email=u?.optString("email").orEmpty();phone=u?.optString("phone").orEmpty()}.onFailure{ZionMemberApi.clear(ctx);token="";message="Please sign in again."}}
+    Column(Modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Text("Your Zion account",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+        Text("Member accounts are separate from administrator access.",color=Color(0xFF64748B))
+        if(token.isBlank()){
+            if(registering)OutlinedTextField(name,{name=it},label={Text("Your name")},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(email,{email=it},label={Text("Email")},modifier=Modifier.fillMaxWidth())
+            if(registering)OutlinedTextField(phone,{phone=it},label={Text("Phone (optional)")},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(password,{password=it},label={Text("Password (10 characters minimum)")},modifier=Modifier.fillMaxWidth())
+            Button(
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                if (registering) ZionMemberApi.register(churchId, name, email, phone, password)
+                                else ZionMemberApi.login(email, password)
+                            }
+                            token = result.optString("token")
+                            ZionMemberApi.save(ctx, token)
+                            message = "Welcome, " + result.optJSONObject("user")?.optString("name").orEmpty()
+                        } catch (error: Exception) {
+                            message = error.message.orEmpty()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy && email.isNotBlank() && password.length >= 10 && (!registering || name.length >= 2),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (busy) "Please wait…" else if (registering) "Create account" else "Sign in") }
+            OutlinedButton(onClick={registering=!registering},modifier=Modifier.fillMaxWidth()){Text(if(registering)"Already registered? Sign in" else "Create a member account")}
+        }else{
+            OutlinedTextField(name,{name=it},label={Text("Display name")},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(email,{},label={Text("Email address")},enabled=false,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(phone,{phone=it},label={Text("Phone")},modifier=Modifier.fillMaxWidth())
+            Button(
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        try {
+                            withContext(Dispatchers.IO) { ZionMemberApi.update(token, name, phone) }
+                            message = "Profile saved."
+                        } catch (error: Exception) {
+                            message = error.message.orEmpty()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy && name.length >= 2,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Save profile") }
+            OutlinedButton(onClick={scope.launch{withContext(Dispatchers.IO){runCatching{ZionMemberApi.logout(token)}};ZionMemberApi.clear(ctx);token="";password=""}},modifier=Modifier.fillMaxWidth()){Text("Sign out")}
+        }
+        if(message.isNotBlank())Text(message,color=Color(0xFF3154A4))
+    }
+}
+
+@Composable internal fun ZionDonationScreen(churchId:String){
+    val ctx=LocalContext.current;var data by remember{mutableStateOf<JSONObject?>(null)};var amount by remember{mutableStateOf("")};var message by remember{mutableStateOf("")};var loading by remember{mutableStateOf(true)}
+    LaunchedEffect(churchId){loading=true;try{data=withContext(Dispatchers.IO){ZionMemberApi.donation(churchId).takeIf{it.optBoolean("configured")}}}catch(e:Exception){message=e.message.orEmpty()}finally{loading=false}}
+    Column(Modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Text("Give to your church",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+        when{loading->Text("Loading donation settings…");data==null->Text("UPI details are not configured for this church.")
+            else->{val d=data!!;Text(d.optString("payee_name"),style=MaterialTheme.typography.titleLarge);Text("UPI ID: "+d.optString("upi_vpa"))
+                val amounts=d.optJSONArray("suggested_amounts")?:JSONArray();Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){for(i in 0 until amounts.length()){val a=amounts.optInt(i);OutlinedButton(onClick={amount=a.toString()}){Text("₹"+a)}}}
+                OutlinedTextField(amount,{amount=it},label={Text("Donation amount (₹)")},modifier=Modifier.fillMaxWidth())
+                Button(onClick={val v=amount.toDoubleOrNull();if(v==null||v<=0||v>100000)message="Enter a valid amount." else{val uri=Uri.Builder().scheme("upi").authority("pay").appendQueryParameter("pa",d.optString("upi_vpa")).appendQueryParameter("pn",d.optString("payee_name")).appendQueryParameter("am",String.format(java.util.Locale.US,"%.2f",v)).appendQueryParameter("cu","INR").appendQueryParameter("tn",d.optString("donation_note","Zion donation")).build();runCatching{ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW,uri),"Pay with a UPI app"));message="Check the payee in your UPI app before paying."}.onFailure{message="No UPI app could open this payment link."}}},modifier=Modifier.fillMaxWidth()){Text("Continue to UPI app")}
+                Text("Keep the UPI receipt. Opening a UPI app is not proof that the donation settled.",color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
+            }}
+        if(message.isNotBlank())Text(message,color=Color(0xFF3154A4))
+    }
+}
+
+class ZionMediaPlayerActivity:ComponentActivity(){
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);val url=intent.getStringExtra(EXTRA_URL).orEmpty();val title=intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        val web=WebView(this).apply{webViewClient=WebViewClient();webChromeClient=WebChromeClient();settings.javaScriptEnabled=true;settings.domStorageEnabled=true;settings.mediaPlaybackRequiresUserGesture=true;settings.mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW}
+        setContentView(web);web.loadDataWithBaseURL("https://ziontechnyp.github.io/",html(url,title),"text/html","UTF-8",null)
+    }
+    private fun html(raw:String,title:String):String{
+        val uri=runCatching{Uri.parse(raw)}.getOrNull()?:return "<html><body>Invalid media URL</body></html>"
+        if(uri.scheme !in listOf("https","http"))return "<html><body>Unsupported URL</body></html>"
+        val host=uri.host.orEmpty().lowercase();val id=when{host=="youtu.be"->uri.lastPathSegment.orEmpty();host.contains("youtube.com")->uri.getQueryParameter("v")?:uri.lastPathSegment.orEmpty();else->""}
+        val embed=when {
+            id.isNotBlank() -> "https://www.youtube-nocookie.com/embed/"+Uri.encode(id)
+            host.contains("vimeo.com") -> "https://player.vimeo.com/video/"+uri.lastPathSegment.orEmpty()
+            host.contains("dailymotion.com") -> "https://www.dailymotion.com/embed/video/"+uri.lastPathSegment.orEmpty()
+            host.contains("facebook.com")||host.contains("fb.watch") -> "https://www.facebook.com/plugins/video.php?href="+Uri.encode(raw)+"&show_text=false"
+            host.contains("soundcloud.com") -> "https://w.soundcloud.com/player/?url="+Uri.encode(raw)+"&auto_play=false"
+            host.contains("open.spotify.com") -> {
+                val parts=uri.pathSegments
+                if(parts.size>=2) "https://open.spotify.com/embed/"+parts[0]+"/"+parts[1] else ""
+            }
+            host.contains("mixcloud.com") -> "https://www.mixcloud.com/widget/iframe/?feed="+Uri.encode(uri.path)
+            host.contains("twitch.tv") -> {
+                val channel=uri.pathSegments.firstOrNull()
+                if(!channel.isNullOrBlank()) "https://player.twitch.tv/?channel="+Uri.encode(channel)+"&parent=ziontechnyp.github.io" else ""
+            }
+            host.contains("cloudflarestream.com") -> {
+                val streamId=uri.pathSegments.firstOrNull{it!="watch"}
+                if(!streamId.isNullOrBlank()) uri.scheme+"://"+host+"/"+streamId+"/iframe" else ""
+            }
+            host.contains("drive.google.com") -> {
+                val driveId=Regex("/file/d/([^/]+)").find(uri.path.orEmpty())?.groupValues?.getOrNull(1)
+                if(!driveId.isNullOrBlank()) "https://drive.google.com/file/d/"+driveId+"/preview" else ""
+            }
+            else -> ""
+        }
+        val safe=title.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+        val player=if(embed.isNotBlank())"<iframe src=\"$embed\" allow=\"autoplay; encrypted-media; picture-in-picture; fullscreen\" allowfullscreen></iframe>" else when(uri.lastPathSegment.orEmpty().substringAfterLast('.',"").lowercase()){"mp3","m4a","aac","ogg","wav"->"<audio controls src=\"$raw\"></audio>";"mp4","webm","ogv","m4v","m3u8"->"<video controls playsinline src=\"$raw\"></video>";else->"<a href=\"$raw\">Open media provider</a>"}
+        return """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{background:#101827;color:white;font:16px system-ui;padding:12px}iframe,video{width:100%;aspect-ratio:16/9;border:0}audio{width:100%}</style></head><body><h3>$safe</h3>$player</body></html>"""
+    }
+    companion object{const val EXTRA_URL="media_url";const val EXTRA_TITLE="media_title"}
+}
