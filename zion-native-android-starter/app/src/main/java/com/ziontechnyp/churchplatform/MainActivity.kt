@@ -939,7 +939,7 @@ private fun QuizScreen(
     loading: Boolean,
     error: String?,
     feedback: Map<String, String>,
-    onSubmit: (ZionContentItem, String) -> Unit,
+    onSubmit: (ZionContentItem, Map<String, String>) -> Unit,
     onRefresh: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
