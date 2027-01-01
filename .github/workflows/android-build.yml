@@ -1,4 +1,5 @@
 name: Build Zion Church Android APK
+# Re-run CI for member accounts, Bible reader, quizzes and UPI screens.
 # Also validates member accounts, offline Bible, UPI and embedded media features.
 
 on:
