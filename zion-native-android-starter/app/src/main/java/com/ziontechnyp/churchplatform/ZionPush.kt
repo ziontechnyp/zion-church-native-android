@@ -40,6 +40,15 @@ data class ZionChurch(
     val longitude: Double? = null
 )
 
+data class ZionQuizQuestion(
+    val id: String,
+    val position: Int,
+    val questionText: String,
+    val questionType: String,
+    val answerOptions: List<String>,
+    val points: Int = 1
+)
+
 data class ZionContentItem(
     val id: String,
     val title: String,
@@ -57,7 +66,8 @@ data class ZionContentItem(
     val activityType: String = "",
     val questionText: String = "",
     val answerOptions: List<String> = emptyList(),
-    val gameStyle: String = ""
+    val gameStyle: String = "",
+    val quizQuestions: List<ZionQuizQuestion> = emptyList()
 )
 
 internal object ZionApi {
@@ -126,12 +136,31 @@ internal object ZionApi {
                         val options = item.optJSONArray("answer_options")?.let { array ->
                             buildList { for (i in 0 until array.length()) add(array.optString(i)) }
                         } ?: emptyList()
+                        val questions = item.optJSONArray("questions")?.let { array ->
+                            buildList {
+                                for (i in 0 until array.length()) {
+                                    val question = array.optJSONObject(i) ?: continue
+                                    val choices = question.optJSONArray("answer_options")?.let { values ->
+                                        buildList { for (j in 0 until values.length()) add(values.optString(j)) }
+                                    } ?: emptyList()
+                                    add(ZionQuizQuestion(
+                                        id = question.optString("id"),
+                                        position = question.optInt("position", i + 1),
+                                        questionText = question.optString("question_text"),
+                                        questionType = question.optString("question_type", "MCQ"),
+                                        answerOptions = choices,
+                                        points = question.optInt("points", 1)
+                                    ))
+                                }
+                            }
+                        } ?: emptyList()
                         ZionContentItem(
                             id = item.optString("id"), title = item.optString("title"),
                             subtitle = item.optString("activity_type"), body = item.optString("description"),
                             type = type, churchId = churchId, activityType = item.optString("activity_type"),
                             questionText = item.optString("question_text"), answerOptions = options,
-                            gameStyle = item.optString("game_style"), startAt = item.optString("starts_at")
+                            gameStyle = item.optString("game_style"), startAt = item.optString("starts_at"),
+                            quizQuestions = questions
                         )
                     }
                     "audiobooks" -> ZionContentItem(
@@ -173,8 +202,12 @@ internal object ZionApi {
         request("/api/push/register", "POST", body)
     }
 
-    fun submitQuiz(quizId: String, answer: String, participantName: String = ""): JSONObject {
-        val body = JSONObject().put("answer", answer).put("participant_name", participantName)
+    fun submitQuiz(quizId: String, answers: Map<String, String>, participantName: String = ""): JSONObject {
+        val answerArray = JSONArray()
+        answers.forEach { (questionId, answer) ->
+            answerArray.put(JSONObject().put("question_id", questionId).put("answer", answer))
+        }
+        val body = JSONObject().put("answers", answerArray).put("participant_name", participantName)
         return request("/api/public/quizzes/${encode(quizId)}/submit", "POST", body)
     }
 
@@ -243,11 +276,30 @@ internal object ZionSavedLibrary {
             .put("question_text", item.questionText)
             .put("answer_options", options)
             .put("game_style", item.gameStyle)
+            .put("quiz_questions", JSONArray().apply {
+                item.quizQuestions.forEach { q ->
+                    put(JSONObject().put("id", q.id).put("position", q.position)
+                        .put("question_text", q.questionText).put("question_type", q.questionType)
+                        .put("answer_options", JSONArray(q.answerOptions)).put("points", q.points))
+                }
+            })
     }
 
     private fun fromJson(item: JSONObject): ZionContentItem {
         val options = item.optJSONArray("answer_options")?.let { array ->
             buildList { for (i in 0 until array.length()) add(array.optString(i)) }
+        } ?: emptyList()
+        val quizQuestions = item.optJSONArray("quiz_questions")?.let { array ->
+            buildList {
+                for (i in 0 until array.length()) {
+                    val q = array.optJSONObject(i) ?: continue
+                    val choices = q.optJSONArray("answer_options")?.let { values ->
+                        buildList { for (j in 0 until values.length()) add(values.optString(j)) }
+                    } ?: emptyList()
+                    add(ZionQuizQuestion(q.optString("id"), q.optInt("position", i + 1),
+                        q.optString("question_text"), q.optString("question_type"), choices, q.optInt("points", 1)))
+                }
+            }
         } ?: emptyList()
         return ZionContentItem(
             id = item.optString("id"),
@@ -266,7 +318,8 @@ internal object ZionSavedLibrary {
             activityType = item.optString("activity_type"),
             questionText = item.optString("question_text"),
             answerOptions = options,
-            gameStyle = item.optString("game_style")
+            gameStyle = item.optString("game_style"),
+            quizQuestions = quizQuestions
         )
     }
 
