@@ -181,9 +181,33 @@ class ZionMediaPlayerActivity:ComponentActivity(){
         val uri=runCatching{Uri.parse(raw)}.getOrNull()?:return "<html><body>Invalid media URL</body></html>"
         if(uri.scheme !in listOf("https","http"))return "<html><body>Unsupported URL</body></html>"
         val host=uri.host.orEmpty().lowercase();val id=when{host=="youtu.be"->uri.lastPathSegment.orEmpty();host.contains("youtube.com")->uri.getQueryParameter("v")?:uri.lastPathSegment.orEmpty();else->""}
-        val embed=when{id.isNotBlank()->"https://www.youtube-nocookie.com/embed/"+Uri.encode(id);host.contains("vimeo.com")->"https://player.vimeo.com/video/"+uri.lastPathSegment.orEmpty();host.contains("dailymotion.com")->"https://www.dailymotion.com/embed/video/"+uri.lastPathSegment.orEmpty();host.contains("facebook.com")||host.contains("fb.watch")->"https://www.facebook.com/plugins/video.php?href="+Uri.encode(raw)+"&show_text=false";else->""}
+        val embed=when {
+            id.isNotBlank() -> "https://www.youtube-nocookie.com/embed/"+Uri.encode(id)
+            host.contains("vimeo.com") -> "https://player.vimeo.com/video/"+uri.lastPathSegment.orEmpty()
+            host.contains("dailymotion.com") -> "https://www.dailymotion.com/embed/video/"+uri.lastPathSegment.orEmpty()
+            host.contains("facebook.com")||host.contains("fb.watch") -> "https://www.facebook.com/plugins/video.php?href="+Uri.encode(raw)+"&show_text=false"
+            host.contains("soundcloud.com") -> "https://w.soundcloud.com/player/?url="+Uri.encode(raw)+"&auto_play=false"
+            host.contains("open.spotify.com") -> {
+                val parts=uri.pathSegments
+                if(parts.size>=2) "https://open.spotify.com/embed/"+parts[0]+"/"+parts[1] else ""
+            }
+            host.contains("mixcloud.com") -> "https://www.mixcloud.com/widget/iframe/?feed="+Uri.encode(uri.path)
+            host.contains("twitch.tv") -> {
+                val channel=uri.pathSegments.firstOrNull()
+                if(!channel.isNullOrBlank()) "https://player.twitch.tv/?channel="+Uri.encode(channel)+"&parent=ziontechnyp.github.io" else ""
+            }
+            host.contains("cloudflarestream.com") -> {
+                val streamId=uri.pathSegments.firstOrNull{it!="watch"}
+                if(!streamId.isNullOrBlank()) uri.scheme+"://"+host+"/"+streamId+"/iframe" else ""
+            }
+            host.contains("drive.google.com") -> {
+                val driveId=Regex("/file/d/([^/]+)").find(uri.path)?.groupValues?.getOrNull(1)
+                if(!driveId.isNullOrBlank()) "https://drive.google.com/file/d/"+driveId+"/preview" else ""
+            }
+            else -> ""
+        }
         val safe=title.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
-        val player=if(embed.isNotBlank())"<iframe src=\"$embed\" allow=\"autoplay; encrypted-media; picture-in-picture; fullscreen\" allowfullscreen></iframe>" else when(uri.lastPathSegment.orEmpty().substringAfterLast('.',"").lowercase()){"mp3","m4a","aac","ogg","wav"->"<audio controls src=\"$raw\"></audio>";"mp4","webm","ogv","m4v"->"<video controls playsinline src=\"$raw\"></video>";else->"<a href=\"$raw\">Open media provider</a>"}
+        val player=if(embed.isNotBlank())"<iframe src=\"$embed\" allow=\"autoplay; encrypted-media; picture-in-picture; fullscreen\" allowfullscreen></iframe>" else when(uri.lastPathSegment.orEmpty().substringAfterLast('.',"").lowercase()){"mp3","m4a","aac","ogg","wav"->"<audio controls src=\"$raw\"></audio>";"mp4","webm","ogv","m4v","m3u8"->"<video controls playsinline src=\"$raw\"></video>";else->"<a href=\"$raw\">Open media provider</a>"}
         return """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{background:#101827;color:white;font:16px system-ui;padding:12px}iframe,video{width:100%;aspect-ratio:16/9;border:0}audio{width:100%}</style></head><body><h3>$safe</h3>$player</body></html>"""
     }
     companion object{const val EXTRA_URL="media_url";const val EXTRA_TITLE="media_title"}
