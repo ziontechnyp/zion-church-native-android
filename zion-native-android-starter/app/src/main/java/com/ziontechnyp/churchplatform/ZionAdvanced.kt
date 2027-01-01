@@ -238,7 +238,7 @@ class ZionMediaPlayerActivity:ComponentActivity(){
                 if(!streamId.isNullOrBlank()) uri.scheme+"://"+host+"/"+streamId+"/iframe" else ""
             }
             host.contains("drive.google.com") -> {
-                val driveId=Regex("/file/d/([^/]+)").find(uri.path)?.groupValues?.getOrNull(1)
+                val driveId=Regex("/file/d/([^/]+)").find(uri.path.orEmpty())?.groupValues?.getOrNull(1)
                 if(!driveId.isNullOrBlank()) "https://drive.google.com/file/d/"+driveId+"/preview" else ""
             }
             else -> ""
