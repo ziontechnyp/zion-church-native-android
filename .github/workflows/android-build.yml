@@ -1,4 +1,5 @@
 name: Build Zion Church Android APK
+# Also validates member accounts, offline Bible, UPI and embedded media features.
 
 on:
   push:
