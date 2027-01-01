@@ -143,13 +143,50 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
             OutlinedTextField(email,{email=it},label={Text("Email")},modifier=Modifier.fillMaxWidth())
             if(registering)OutlinedTextField(phone,{phone=it},label={Text("Phone (optional)")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(password,{password=it},label={Text("Password (10 characters minimum)")},modifier=Modifier.fillMaxWidth())
-            Button(onClick={scope.launch{busy=true;try{val d=withContext(Dispatchers.IO){if(registering)ZionMemberApi.register(churchId,name,email,phone,password)else ZionMemberApi.login(email,password)};token=d.optString("token");ZionMemberApi.save(ctx,token);message="Welcome, "+d.optJSONObject("user")?.optString("name").orEmpty()}catch(e:Exception){message=e.message.orEmpty()}finally{busy=false}},enabled=!busy&&email.isNotBlank()&&password.length>=10&&(!registering||name.length>=2),modifier=Modifier.fillMaxWidth()){Text(if(busy)"Please wait…" else if(registering)"Create account" else "Sign in")}
+            Button(
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                if (registering) ZionMemberApi.register(churchId, name, email, phone, password)
+                                else ZionMemberApi.login(email, password)
+                            }
+                            token = result.optString("token")
+                            ZionMemberApi.save(ctx, token)
+                            message = "Welcome, " + result.optJSONObject("user")?.optString("name").orEmpty()
+                        } catch (error: Exception) {
+                            message = error.message.orEmpty()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy && email.isNotBlank() && password.length >= 10 && (!registering || name.length >= 2),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (busy) "Please wait…" else if (registering) "Create account" else "Sign in") }
             OutlinedButton(onClick={registering=!registering},modifier=Modifier.fillMaxWidth()){Text(if(registering)"Already registered? Sign in" else "Create a member account")}
         }else{
             OutlinedTextField(name,{name=it},label={Text("Display name")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(email,{},label={Text("Email address")},enabled=false,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(phone,{phone=it},label={Text("Phone")},modifier=Modifier.fillMaxWidth())
-            Button(onClick={scope.launch{busy=true;try{withContext(Dispatchers.IO){ZionMemberApi.update(token,name,phone)};message="Profile saved."}catch(e:Exception){message=e.message.orEmpty()}finally{busy=false}},enabled=!busy&&name.length>=2,modifier=Modifier.fillMaxWidth()){Text("Save profile")}
+            Button(
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        try {
+                            withContext(Dispatchers.IO) { ZionMemberApi.update(token, name, phone) }
+                            message = "Profile saved."
+                        } catch (error: Exception) {
+                            message = error.message.orEmpty()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy && name.length >= 2,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Save profile") }
             OutlinedButton(onClick={scope.launch{withContext(Dispatchers.IO){runCatching{ZionMemberApi.logout(token)}};ZionMemberApi.clear(ctx);token="";password=""}},modifier=Modifier.fillMaxWidth()){Text("Sign out")}
         }
         if(message.isNotBlank())Text(message,color=Color(0xFF3154A4))
