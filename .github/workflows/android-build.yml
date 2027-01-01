@@ -2,7 +2,7 @@ name: Build Zion Church Android APK
 
 on:
   push:
-    branches: [main, "feature/firebase-android-push"]
+    branches: [main, "feature/firebase-android-push", "feature/member-bible-quiz-upi-release"]
     paths:
       - "zion-native-android-starter/**"
       - ".github/workflows/android-build.yml"
