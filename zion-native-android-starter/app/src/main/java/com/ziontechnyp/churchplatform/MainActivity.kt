@@ -73,7 +73,9 @@ private enum class ZionTab(val label: String, val symbol: String) {
     PRAYER("Prayer", "♡"),
     CHURCHES("Churches", "⌖"),
     SAVED("Saved", "☆"),
-    SETTINGS("About", "⚙")
+    SETTINGS("About", "⚙"),
+    ACCOUNT("Account", "♙"),
+    DONATE("Give", "₹")
 }
 
 class MainActivity : ComponentActivity() {
@@ -176,7 +178,6 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(selectedChurchId, activeTab, libraryType, searchQuery, refreshCounter) {
                     val type = when (activeTab) {
                         ZionTab.LIBRARY -> libraryType
-                        ZionTab.BIBLE -> "verses"
                         ZionTab.EVENTS -> "events"
                         ZionTab.QUIZZES -> "quizzes"
                         else -> null
@@ -278,16 +279,12 @@ class MainActivity : ComponentActivity() {
                             notice = error.message ?: "Could not set the event reminder."
                         }
                     },
-                    onSubmitQuiz = { item, answer ->
-                        quizFeedback = quizFeedback + (item.id to "Submitting your answer…")
+                    onSubmitQuiz = { item, answers ->
+                        quizFeedback = quizFeedback + (item.id to "Submitting your answers…")
                         Thread {
                             val feedback = try {
-                                val result = ZionApi.submitQuiz(item.id, answer)
-                                if (result.optBoolean("correct")) {
-                                    "✓ Correct! Score: ${result.optInt("score")}/${result.optInt("total")}."
-                                } else {
-                                    result.optString("feedback", "Answer submitted.")
-                                }
+                                val result = ZionApi.submitQuiz(item.id, answers)
+                                "Score: ${result.optInt("score")}/${result.optInt("max_score")} · ${result.optInt("correct_count")}/${result.optInt("total_questions")} correct."
                             } catch (error: Exception) {
                                 "Could not submit: ${error.message ?: "Network error"}"
                             }
@@ -412,7 +409,17 @@ class MainActivity : ComponentActivity() {
     private fun openExternalUrl(value: String) {
         val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return
         if (uri.scheme !in listOf("https", "http")) return
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+        val host = uri.host.orEmpty().lowercase()
+        val extension = uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
+        val embeddedMedia = host == "youtu.be" || host.contains("youtube.com") ||
+            host.contains("vimeo.com") || host.contains("dailymotion.com") ||
+            host.contains("facebook.com") || host.contains("fb.watch") ||
+            extension in listOf("mp3", "m4a", "aac", "ogg", "wav", "mp4", "webm", "ogv", "m4v")
+        if (embeddedMedia) {
+            startActivity(Intent(this, ZionMediaPlayerActivity::class.java)
+                .putExtra(ZionMediaPlayerActivity.EXTRA_URL, value)
+                .putExtra(ZionMediaPlayerActivity.EXTRA_TITLE, "Zion media"))
+        } else runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
     }
 
     private fun openChurchMap(church: ZionChurch) {
@@ -485,7 +492,7 @@ private fun ZionApp(
     onRemoveSaved: (ZionContentItem) -> Unit,
     onShare: (ZionContentItem) -> Unit,
     onToggleReminder: (ZionContentItem) -> Unit,
-    onSubmitQuiz: (ZionContentItem, String) -> Unit,
+    onSubmitQuiz: (ZionContentItem, Map<String, String>) -> Unit,
     onSubmitPrayer: (String, String, Boolean) -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenChurchMap: (ZionChurch) -> Unit,
@@ -494,7 +501,7 @@ private fun ZionApp(
     val selectedChurch = churches.firstOrNull { it.id == selectedChurchId }
     val mainTabs = listOf(ZionTab.HOME, ZionTab.LIBRARY, ZionTab.BIBLE, ZionTab.EVENTS, ZionTab.MORE)
     val selectedNavTab = if (activeTab in listOf(
-            ZionTab.QUIZZES, ZionTab.PRAYER, ZionTab.CHURCHES, ZionTab.SAVED, ZionTab.SETTINGS
+            ZionTab.QUIZZES, ZionTab.PRAYER, ZionTab.CHURCHES, ZionTab.SAVED, ZionTab.SETTINGS, ZionTab.ACCOUNT, ZionTab.DONATE
         )) ZionTab.MORE else activeTab
 
     Scaffold(
@@ -548,14 +555,9 @@ private fun ZionApp(
                     onToggleSave = onToggleSave, onShare = onShare, onToggleReminder = onToggleReminder,
                     onOpenUrl = onOpenUrl, onSelectType = onLibraryTypeSelected
                 )
-                ZionTab.BIBLE -> ContentScreen(
-                    title = "Daily Bible verses", type = "verses", church = selectedChurch, items = content,
-                    loading = contentLoading, error = contentError, searchQuery = searchQuery,
-                    onSearchChanged = onSearchChanged, onRefresh = onRefresh,
-                    savedItems = savedItems, scheduledReminders = scheduledReminders,
-                    onToggleSave = onToggleSave, onShare = onShare, onToggleReminder = onToggleReminder,
-                    onOpenUrl = onOpenUrl, onSelectType = null
-                )
+                ZionTab.BIBLE -> ZionBibleReaderScreen()
+                ZionTab.ACCOUNT -> ZionAccountScreen(selectedChurchId)
+                ZionTab.DONATE -> ZionDonationScreen(selectedChurchId)
                 ZionTab.EVENTS -> ContentScreen(
                     title = "Church events", type = "events", church = selectedChurch, items = content,
                     loading = contentLoading, error = contentError, searchQuery = searchQuery,
@@ -964,41 +966,41 @@ private fun QuizScreen(
 private fun QuizCard(
     item: ZionContentItem,
     feedback: String?,
-    onSubmit: (ZionContentItem, String) -> Unit
+    onSubmit: (ZionContentItem, Map<String, String>) -> Unit
 ) {
-    var selected by remember(item.id) { mutableStateOf("") }
-    var typedAnswer by remember(item.id) { mutableStateOf("") }
+    var answers by remember(item.id) { mutableStateOf(emptyMap<String, String>()) }
+    val questions = item.quizQuestions.ifEmpty {
+        listOf(ZionQuizQuestion(item.id + "_legacy", 1, item.questionText.ifBlank { item.title },
+            if (item.activityType == "ANSWER") "TEXT" else "MCQ", item.answerOptions, 1))
+    }
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             if (item.body.isNotBlank()) Text(item.body, color = Color(0xFF64748B))
-            Text(item.questionText.ifBlank { item.title }, style = MaterialTheme.typography.titleMedium)
-            val options = if (item.gameStyle == "TRUE_FALSE" && item.answerOptions.isEmpty()) {
-                listOf("True", "False")
-            } else item.answerOptions
-            if (item.activityType == "MCQ" || options.isNotEmpty()) {
-                options.forEach { option ->
-                    OutlinedButton(
-                        onClick = { selected = option },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (selected == option) "●  $option" else option)
+            questions.forEachIndexed { index, question ->
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text((index + 1).toString() + ". " + question.questionText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (question.questionType == "TEXT" || question.answerOptions.isEmpty()) {
+                        OutlinedTextField(
+                            value = answers[question.id].orEmpty(),
+                            onValueChange = { answers = answers + (question.id to it) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Your answer") }
+                        )
+                    } else {
+                        question.answerOptions.forEach { option ->
+                            OutlinedButton(onClick = { answers = answers + (question.id to option) }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (answers[question.id] == option) "● " + option else option)
+                            }
+                        }
                     }
                 }
-            } else {
-                OutlinedTextField(
-                    value = typedAnswer,
-                    onValueChange = { typedAnswer = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Your answer") }
-                )
             }
-            Button(
-                onClick = { onSubmit(item, selected.ifBlank { typedAnswer.trim() }) },
-                enabled = selected.isNotBlank() || typedAnswer.isNotBlank(),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Submit answer") }
-            feedback?.let { Text(it, color = if (it.startsWith("✓")) Color(0xFF166534) else Color(0xFF475569)) }
+            Button(onClick = { onSubmit(item, answers) },
+                enabled = questions.all { !answers[it.id].isNullOrBlank() }, modifier = Modifier.fillMaxWidth()) {
+                Text("Submit all answers (" + answers.size + "/" + questions.size + ")")
+            }
+            feedback?.let { Text(it, color = Color(0xFF475569)) }
         }
     }
 }
