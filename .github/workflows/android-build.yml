@@ -3,6 +3,11 @@ name: Build Zion Church Android APK
 # Also validates member accounts, offline Bible, UPI and embedded media features.
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "zion-native-android-starter/**"
+      - ".github/workflows/android-build.yml"
   push:
     branches: [main, "feature/firebase-android-push", "feature/member-bible-quiz-upi-release"]
     paths:

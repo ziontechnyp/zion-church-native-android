@@ -710,6 +710,8 @@ private fun MoreScreen(onNavigate: (ZionTab) -> Unit) {
         MoreRow("♡", "Prayer requests", "Send a private request to your church") { onNavigate(ZionTab.PRAYER) }
         MoreRow("⌖", "Church directory", "Addresses and map directions") { onNavigate(ZionTab.CHURCHES) }
         MoreRow("⚙", "About and church settings", "Change your selected church") { onNavigate(ZionTab.SETTINGS) }
+        MoreRow("♙", "My account", "Sign in or manage your member profile") { onNavigate(ZionTab.ACCOUNT) }
+        MoreRow("₹", "Give / Donate", "Support your church using your UPI app") { onNavigate(ZionTab.DONATE) }
     }
 }
 
