@@ -85,6 +85,8 @@ internal object ZionAdminApi {
             "/api/attendance?church_id=" + enc(churchId)
         } else if (module == "members") {
             "/api/members?church_id=" + enc(churchId)
+        } else if (module == "churches") {
+            "/api/churches"
         } else {
             "/api/modules/" + enc(module) + "?church_id=" + enc(churchId)
         }
@@ -92,6 +94,7 @@ internal object ZionAdminApi {
         val key = when (module) {
             "attendance" -> "sessions"
             "members" -> "members"
+            "churches" -> "churches"
             else -> "items"
         }
         return jsonObjects(response.optJSONArray(key))
@@ -333,7 +336,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             try {
                 val result = withContext(Dispatchers.IO) {
                     val items = ZionAdminApi.moduleItems(token, module.key, churchId)
-                    val totals = if (module.key == "finance" && churchId.isNotBlank() && churchId != "*") {
+                    val totals = if (module.key == "finance" && churchId.isNotBlank()) {
                         ZionAdminApi.financeSummary(token, churchId)
                     } else null
                     Pair(items, totals)
@@ -357,7 +360,13 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             val existing = jsonValue(record, field.key)
             field.key to if (existing.isNotBlank()) existing else field.hint
         }.toMutableMap()
-        if (module.key != "churches") defaults["church_id"] = selectedChurch
+        if (record != null && selectedChurch == "*" && record.optString("church_id").isNotBlank()) {
+            selectedChurch = record.optString("church_id")
+        }
+        if (module.key != "churches" && record == null) defaults["church_id"] = selectedChurch
+        if (module.key == "finance" && record != null && record.has("amount_minor")) {
+            defaults["amount_minor"] = BigDecimal(record.optLong("amount_minor")).divide(BigDecimal("100")).setScale(2, RoundingMode.HALF_UP).toPlainString()
+        }
         formValues = defaults
         message = ""
     }
@@ -384,7 +393,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                         payload.put(key, value.trim())
                     }
                 }
-                if (module.key != "churches") payload.put("church_id", selectedChurch)
+                if (module.key != "churches" && editingRecord == null) payload.put("church_id", selectedChurch)
                 if (module.key in listOf("events", "songs", "quotes", "verses", "quizzes", "groups", "media") &&
                     !payload.has("audience_scope")) payload.put("audience_scope", "CHURCH")
                 if (module.key == "quizzes") {
@@ -482,7 +491,6 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                             role = ""
                             token = newToken
                             password = ""
-                            loadProfile(newToken)
                         } catch (error: Exception) {
                             message = error.message ?: "Admin sign in failed."
                         } finally {
@@ -581,7 +589,14 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                         Card(
                             onClick = {
                                 selectedModule = module
-                                loadModule(module, selectedChurch)
+                                val targetChurch = if (module.key == "attendance" && selectedChurch == "*") churches.firstOrNull()?.optString("id").orEmpty() else selectedChurch
+                                if (module.key == "attendance" && targetChurch.isBlank()) {
+                                    message = "Create or select a church before opening attendance."
+                                    selectedModule = null
+                                } else {
+                                    if (targetChurch != selectedChurch) selectedChurch = targetChurch
+                                    loadModule(module, targetChurch)
+                                }
                             },
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = Color.White)
