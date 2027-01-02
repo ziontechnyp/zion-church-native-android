@@ -61,7 +61,11 @@ internal object ZionMemberApi {
         }finally{c.disconnect()}
     }
     fun login(email:String,password:String)=call("/api/app/login","POST",JSONObject().put("email",email).put("password",password))
-    fun register(church:String,name:String,email:String,phone:String,password:String)=call("/api/app/register","POST",JSONObject().put("church_id",church).put("name",name).put("email",email).put("phone",phone).put("password",password))
+    fun register(church:String,name:String,email:String,phone:String,password:String):JSONObject {
+        val body=JSONObject().put("name",name).put("email",email).put("phone",phone).put("password",password)
+        if(church.isNotBlank()) body.put("church_id",church)
+        return call("/api/app/register","POST",body)
+    }
     fun profile(token:String)=call("/api/app/me",token=token).optJSONObject("user")
     fun update(token:String,name:String,phone:String)=call("/api/app/me","PATCH",JSONObject().put("name",name).put("phone",phone),token)
     fun logout(token:String){call("/api/app/logout","POST",JSONObject(),token)}
@@ -78,7 +82,10 @@ internal object ZionMemberApi {
     }
     fun chapter(t:String,b:String,c:Int)=verses(call("/api/public/bible/chapter?translation_id="+enc(t)+"&book_id="+enc(b)+"&chapter="+c).optJSONArray("verses")?:JSONArray(),b)
     fun download(t:String,offset:Int)=call("/api/public/bible/download?translation_id="+enc(t)+"&offset="+offset+"&limit=500")
-    fun donation(church:String)=call("/api/public/donation-settings?church_id="+enc(church))
+    fun donation(church:String)=call(
+        if(church.isBlank()) "/api/public/donation-settings?audience=OTHERS"
+        else "/api/public/donation-settings?audience=CHURCH&church_id="+enc(church)
+    )
 }
 
 internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.db",null,1){
@@ -130,7 +137,7 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
     }
 }
 
-@Composable internal fun ZionAccountScreen(churchId:String){
+@Composable internal fun ZionAccountScreen(churchId:String,churchName:String?){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope();var token by remember{mutableStateOf(ZionMemberApi.token(ctx))}
     var name by remember{mutableStateOf("")};var email by remember{mutableStateOf("")};var phone by remember{mutableStateOf("")};var password by remember{mutableStateOf("")}
     var registering by remember{mutableStateOf(false)};var message by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
@@ -138,6 +145,15 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
     Column(Modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text("Your Zion account",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
         Text("Member accounts are separate from administrator access.",color=Color(0xFF64748B))
+        Text(
+            if(churchId.isBlank()) "Audience: Others — no church membership required."
+            else "Selected church: "+(churchName ?: "Your church"),
+            color=Color(0xFF64748B), style=MaterialTheme.typography.bodySmall
+        )
+        if(token.isBlank() && registering) Text(
+            "Church selection is optional. Choose Others to create an account without a church.",
+            color=Color(0xFF64748B), style=MaterialTheme.typography.bodySmall
+        )
         if(token.isBlank()){
             if(registering)OutlinedTextField(name,{name=it},label={Text("Your name")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(email,{email=it},label={Text("Email")},modifier=Modifier.fillMaxWidth())
@@ -193,12 +209,20 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
     }
 }
 
-@Composable internal fun ZionDonationScreen(churchId:String){
+@Composable internal fun ZionDonationScreen(churchId:String,churchName:String?){
     val ctx=LocalContext.current;var data by remember{mutableStateOf<JSONObject?>(null)};var amount by remember{mutableStateOf("")};var message by remember{mutableStateOf("")};var loading by remember{mutableStateOf(true)}
     LaunchedEffect(churchId){loading=true;try{data=withContext(Dispatchers.IO){ZionMemberApi.donation(churchId).takeIf{it.optBoolean("configured")}}}catch(e:Exception){message=e.message.orEmpty()}finally{loading=false}}
     Column(Modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("Give to your church",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-        when{loading->Text("Loading donation settings…");data==null->Text("UPI details are not configured for this church.")
+        Text(
+            if(churchId.isBlank()) "Give to Zion" else "Give to your church",
+            style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold
+        )
+        Text(
+            if(churchId.isBlank()) "Donation settings for people using Zion as Others."
+            else "Supporting "+(churchName ?: "your church")+".",
+            color=Color(0xFF64748B), style=MaterialTheme.typography.bodySmall
+        )
+        when{loading->Text("Loading donation settings…");data==null->Text("UPI donation details are not configured for this audience.")
             else->{val d=data!!;Text(d.optString("payee_name"),style=MaterialTheme.typography.titleLarge);Text("UPI ID: "+d.optString("upi_vpa"))
                 val amounts=d.optJSONArray("suggested_amounts")?:JSONArray();Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){for(i in 0 until amounts.length()){val a=amounts.optInt(i);OutlinedButton(onClick={amount=a.toString()}){Text("₹"+a)}}}
                 OutlinedTextField(amount,{amount=it},label={Text("Donation amount (₹)")},modifier=Modifier.fillMaxWidth())
