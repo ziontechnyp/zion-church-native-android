@@ -6,6 +6,8 @@
 
     <application
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="Zion User"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -36,6 +38,9 @@
             android:name=".ZionReminderReceiver"
             android:enabled="true"
             android:exported="false" />
-            <activity android:name=".ZionMediaPlayerActivity" android:exported="false" />
+
+        <activity
+            android:name=".ZionMediaPlayerActivity"
+            android:exported="false" />
     </application>
 </manifest>
