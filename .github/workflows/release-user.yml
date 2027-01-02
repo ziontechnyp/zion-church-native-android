@@ -14,13 +14,13 @@ jobs:
     name: Build Zion User App Bundle
     runs-on: ubuntu-latest
     steps:
-      - name: Check Zion User signing secrets
+      - name: Check the independent Zion User upload key
         shell: bash
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.ZION_USER_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ZION_USER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ZION_USER_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ZION_USER_KEY_PASSWORD }}
         run: |
           for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [ -z "${!name}" ]; then
