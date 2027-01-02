@@ -662,6 +662,21 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
         it.optString("module_key") == "attendance" && it.optString("church_id") == selectedChurch &&
             (it.optInt("can_create") == 1 || it.optInt("can_edit") == 1)
     }
+    val currentModuleKey = selectedModule?.key.orEmpty()
+    val visibleRecords = records.filter { item ->
+        val matchesSearch = searchQuery.isBlank() || item.toString().contains(searchQuery.trim(), ignoreCase = true)
+        val recordStatus = if (currentModuleKey == "churches") {
+            if (item.optInt("is_active", 1) == 1) "ACTIVE" else "INACTIVE"
+        } else item.optString("status").uppercase()
+        val matchesStatus = when {
+            currentModuleKey !in listOf("members", "churches") -> true
+            memberStatusFilter == "ALL" -> true
+            else -> recordStatus == memberStatusFilter
+        }
+        val matchesFinance = currentModuleKey != "finance" || financeTypeFilter == "ALL" ||
+            item.optString("entry_type").equals(financeTypeFilter, ignoreCase = true)
+        matchesSearch && matchesStatus && matchesFinance
+    }
 
     fun openModule(module: ZionAdminModule) {
         searchQuery = ""
@@ -1214,6 +1229,55 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                         )
                     }
 
+                    if (module.key in listOf("churches", "members", "finance", "prayer_requests", "notifications")) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(13.dp),
+                                label = { Text(when (module.key) {
+                                    "members" -> "Search name, member ID, phone or email"
+                                    "churches" -> "Search church name, code or city"
+                                    "finance" -> "Search category, event or description"
+                                    "prayer_requests" -> "Search person or prayer request"
+                                    else -> "Search notifications"
+                                }) },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFF3155B7),
+                                    unfocusedBorderColor = Color(0xFFD8DFEA)
+                                )
+                            )
+                            if (module.key == "members" || module.key == "churches") {
+                                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    listOf("ALL" to "All", "ACTIVE" to "Active", "INACTIVE" to "Inactive").forEach { (value, label) ->
+                                        FilterChip(
+                                            selected = memberStatusFilter == value,
+                                            onClick = { memberStatusFilter = value },
+                                            label = { Text(label) }
+                                        )
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    Text("${visibleRecords.size} records", color = Color(0xFF667085), style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            if (module.key == "finance") {
+                                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    listOf("ALL" to "All entries", "INCOME" to "Income", "EXPENSE" to "Expenses").forEach { (value, label) ->
+                                        FilterChip(
+                                            selected = financeTypeFilter == value,
+                                            onClick = { financeTypeFilter = value },
+                                            label = { Text(label) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (module.key == "finance" && financeTotals != null) {
                         Surface(
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -1249,7 +1313,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = Color(0xFF3155B7))
                         }
-                    } else if (records.isEmpty()) {
+                    } else if (visibleRecords.isEmpty()) {
                         Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                             Surface(
                                 Modifier.fillMaxWidth(),
@@ -1259,9 +1323,9 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                             ) {
                                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                     Text("✦", color = Color(0xFF3155B7), style = MaterialTheme.typography.displaySmall)
-                                    Text(if (message.isNotBlank()) "Unable to show records" else "Nothing here yet",
+                                    Text(if (message.isNotBlank()) "Unable to show records" else if (records.isNotEmpty()) "No matching records" else "Nothing here yet",
                                         fontWeight = FontWeight.Bold, color = Color(0xFF182230), style = MaterialTheme.typography.titleLarge)
-                                    Text(if (message.isNotBlank()) message else "Records you create or receive will appear in this section.",
+                                    Text(if (message.isNotBlank()) message else if (records.isNotEmpty()) "Try a different search or filter." else "Records you create or receive will appear in this section.",
                                         color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
                                     if (module.createAllowed && canCreate && (selectedChurch != "*" || module.key == "churches")) {
                                         Button(onClick = { openEditor(module, null) }, shape = RoundedCornerShape(13.dp)) { Text("Create first record") }
@@ -1275,7 +1339,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(11.dp)
                         ) {
-                            items(records, key = { it.optString("id") }) { item ->
+                            items(visibleRecords, key = { it.optString("id") }) { item ->
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(18.dp),
@@ -1303,13 +1367,78 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                                     style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp))
                                             }
                                         }
-                                        if (module.key == "prayer_requests") {
-                                            Surface(color = Color(0xFFF7F8FC), shape = RoundedCornerShape(12.dp)) {
-                                                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    Text(item.optString("request_text", ""), color = Color(0xFF344054), style = MaterialTheme.typography.bodyMedium)
-                                                    Text("From: " + item.optString("display_name", "Anonymous") + " · " + item.optString("preferred_contact", "No contact preference"),
-                                                        style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                                        when (module.key) {
+                                            "churches" -> {
+                                                val address = listOf("address_line1", "address_line2", "city", "state", "postal_code", "country")
+                                                    .map { item.optString(it) }.filter { it.isNotBlank() }.joinToString(", ")
+                                                Text("Church code · " + item.optString("code"), color = Color(0xFF3155B7), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+                                                if (address.isNotBlank()) Text(address, color = Color(0xFF475467), style = MaterialTheme.typography.bodySmall)
+                                                val contact = listOf(item.optString("phone"), item.optString("email")).filter { it.isNotBlank() }.joinToString(" · ")
+                                                if (contact.isNotBlank()) Text(contact, color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                                                if (item.optString("website").isNotBlank()) Text(item.optString("website"), color = Color(0xFF3155B7), style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            "members" -> {
+                                                val code = item.optString("member_code").ifBlank { "No member ID" }
+                                                Text(code, color = Color(0xFF3155B7), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+                                                val contact = listOf(item.optString("phone"), item.optString("email")).filter { it.isNotBlank() }.joinToString(" · ")
+                                                if (contact.isNotBlank()) Text(contact, color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                                                val locality = listOf(item.optString("city"), item.optString("address")).filter { it.isNotBlank() }.joinToString(" · ")
+                                                if (locality.isNotBlank()) Text(locality, color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            "finance" -> {
+                                                val income = item.optString("entry_type").equals("INCOME", true)
+                                                val rupees = item.optLong("amount_minor", 0L) / 100.0
+                                                Text(
+                                                    (if (income) "+ " else "− ") + "₹" + String.format(java.util.Locale.ROOT, "%,.2f", rupees),
+                                                    color = if (income) Color(0xFF16856E) else Color(0xFFB54708),
+                                                    style = MaterialTheme.typography.headlineSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(item.optString("category").replace("_", " ") + " · " + item.optString("entry_date"),
+                                                    color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                                                if (item.optString("event_title").isNotBlank()) Text("Event · " + item.optString("event_title"),
+                                                    color = Color(0xFF3155B7), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
+                                                if (item.optString("description").isNotBlank()) Text(item.optString("description"),
+                                                    color = Color(0xFF475467), style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                            "prayer_requests" -> {
+                                                Surface(color = Color(0xFFF7F8FC), shape = RoundedCornerShape(12.dp)) {
+                                                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Text(item.optString("request_text", ""), color = Color(0xFF344054), style = MaterialTheme.typography.bodyMedium)
+                                                        Text("For: " + item.optString("display_name", "Shared by Admin"), style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                                                        val metadata = listOf(item.optString("category"), item.optString("urgency"), if (item.optInt("is_private", 1) == 1) "PRIVATE" else "SHARED")
+                                                            .filter { it.isNotBlank() }.joinToString(" · ")
+                                                        Text(metadata, color = Color(0xFF7B61A8), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall)
+                                                        if (item.optString("review_note").isNotBlank()) Text("Admin note · " + item.optString("review_note"), color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                                                    }
                                                 }
+                                            }
+                                            "notifications" -> {
+                                                val destination = item.optString("target_screen").ifBlank { "home" }
+                                                val contentTitle = item.optString("target_item_title")
+                                                if (contentTitle.isNotBlank()) {
+                                                    Surface(color = Color(0xFFEAF0FF), shape = RoundedCornerShape(12.dp)) {
+                                                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                            Text("CONTENT NOTIFICATION", color = Color(0xFF3155B7), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                                                            Text(contentTitle, color = Color(0xFF182B5B), fontWeight = FontWeight.SemiBold)
+                                                            Text("Opens in · " + destination.replace("_", " ").replaceFirstChar { it.uppercase() },
+                                                                color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                                                        }
+                                                    }
+                                                } else if (item.optString("message").isNotBlank()) {
+                                                    Text(item.optString("message"), color = Color(0xFF475467), style = MaterialTheme.typography.bodySmall)
+                                                }
+                                                if (item.optString("delivery_error").isNotBlank()) Text("Delivery issue · " + item.optString("delivery_error"), color = Color(0xFFB54708), style = MaterialTheme.typography.bodySmall)
+                                                if (item.optInt("sent_count") > 0 || item.optInt("failed_count") > 0) {
+                                                    Text("Accepted by Firebase · " + item.optInt("sent_count") + " sent, " + item.optInt("failed_count") + " failed",
+                                                        color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
+                                            "attendance" -> {
+                                                val marked = item.optInt("marked_count")
+                                                Text(if (marked > 0) "$marked member records saved · reopen to update them" else "No attendance has been marked yet",
+                                                    color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                                                if (item.optString("service_name").isNotBlank()) Text(item.optString("service_name"), color = Color(0xFF3155B7), style = MaterialTheme.typography.labelSmall)
                                             }
                                         }
                                         FlowRow(
@@ -1377,7 +1506,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                                     enabled = !submitting,
                                                     contentPadding = PaddingValues(horizontal = 13.dp, vertical = 4.dp),
                                                     shape = RoundedCornerShape(11.dp)
-                                                ) { Text("Mark attendance") }
+                                                ) { Text(if (item.optInt("marked_count") > 0) "Edit saved attendance" else "Open attendance") }
                                             }
                                             if (module.key == "admins") {
                                                 OutlinedButton(
