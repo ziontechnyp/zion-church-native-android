@@ -181,7 +181,7 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
             if(registering)OutlinedTextField(name,{name=it},label={Text("Your name")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(email,{email=it},label={Text("Email")},modifier=Modifier.fillMaxWidth())
             if(registering)OutlinedTextField(phone,{phone=it},label={Text("Phone (optional)")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(password,{password=it},label={Text("Password (10 characters minimum)")},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(password,{password=it},label={Text(if(registering)"Password (10 characters minimum)" else "Password")},modifier=Modifier.fillMaxWidth())
             Button(
                 onClick = {
                     scope.launch {
@@ -201,7 +201,7 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
                         }
                     }
                 },
-                enabled = !busy && email.isNotBlank() && password.length >= 10 && (!registering || name.length >= 2),
+                enabled = !busy && email.contains("@") && password.isNotBlank() && (!registering || (password.length >= 10 && name.length >= 2)),
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (busy) "Please wait…" else if (registering) "Create account" else "Sign in") }
             OutlinedButton(onClick={registering=!registering},modifier=Modifier.fillMaxWidth()){Text(if(registering)"Already registered? Sign in" else "Create a member account")}
