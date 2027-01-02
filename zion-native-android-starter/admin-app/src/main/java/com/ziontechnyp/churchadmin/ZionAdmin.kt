@@ -147,8 +147,11 @@ internal object ZionAdminApi {
         return jsonObjects(response.optJSONArray(key))
     }
 
-    fun financeSummary(token: String, churchId: String): JSONObject =
-        call("/api/finance/events?church_id=" + enc(churchId), token = token).optJSONObject("totals") ?: JSONObject()
+    fun financeOverview(token: String, churchId: String): JSONObject =
+        call("/api/finance/events?church_id=" + enc(churchId), token = token)
+
+    fun attendanceEvents(token: String, churchId: String): List<JSONObject> =
+        jsonObjects(call("/api/attendance?church_id=" + enc(churchId) + "&include_events=1", token = token).optJSONArray("events"))
 
     fun attendanceDetails(token: String, sessionId: String): JSONObject =
         call("/api/attendance/" + enc(sessionId) + "/records", token = token)
@@ -288,9 +291,9 @@ private val ZION_ADMIN_MODULES = listOf(
         af("phone", "Phone"), af("gender", "Gender"), af("date_of_birth", "Date of birth (YYYY-MM-DD)"),
         af("address", "Address", multiline = true), af("city", "City"), af("status", "Status", hint = "ACTIVE")
     )),
-    ZionAdminModule("attendance", "Attendance", "Create service or event attendance sessions.", listOf(
-        af("title", "Session title", true), af("session_date", "Date (YYYY-MM-DD)", true),
-        af("service_name", "Service name", hint = "Sunday service")
+    ZionAdminModule("attendance", "Attendance", "Create a session once, then reopen it any time to review or edit saved attendance.", listOf(
+        af("title", "Session / event title", true), af("session_date", "Date (YYYY-MM-DD)", true),
+        af("service_name", "Service / session", hint = "Sunday service or Event")
     )),
     ZionAdminModule("events", "Events", "Manage published and upcoming church events.", listOf(
         af("title", "Event title", true), af("description", "Description", multiline = true),
@@ -332,10 +335,12 @@ private val ZION_ADMIN_MODULES = listOf(
         af("duration_seconds", "Duration in seconds"), af("status", "Status", hint = "DRAFT"),
         af("audience_scope", "Audience", hint = "CHURCH")
     )),
-    ZionAdminModule("prayer_requests", "Prayer requests", "Read and update prayer requests sent by users.", listOf(
-        af("status", "Status (PENDING/REVIEWED/PRAYED/COMPLETED)", true),
-        af("review_note", "Admin note", multiline = true)
-    ), createAllowed = false),
+    ZionAdminModule("prayer_requests", "Prayer requests", "Record a prayer request on behalf of someone and manage requests shared with your church.", listOf(
+        af("display_name", "Person's name", true), af("request_text", "Prayer request", true, multiline = true),
+        af("requester_phone", "Contact phone"), af("requester_email", "Contact email"), af("requester_city", "City"),
+        af("category", "Category", hint = "OTHER"), af("urgency", "Priority", hint = "NORMAL"),
+        af("preferred_contact", "Preferred contact", hint = "NONE"), af("is_private", "Keep this request private", hint = "1")
+    ), createAllowed = true),
     ZionAdminModule("finance", "Financial records", "Record income and event expenses. Event expenses are restricted until the event ends.", listOf(
         af("entry_type", "Type (INCOME/EXPENSE)", true), af("category", "Category", true),
         af("amount_minor", "Amount in rupees", true, hint = "1000.00"),
@@ -405,6 +410,13 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
     var records by remember { mutableStateOf(emptyList<JSONObject>()) }
     var dashboard by remember { mutableStateOf<JSONObject?>(null) }
     var financeTotals by remember { mutableStateOf<JSONObject?>(null) }
+    var financeEvents by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var attendanceEvents by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var searchQuery by remember { mutableStateOf("") }
+    var memberStatusFilter by remember { mutableStateOf("ALL") }
+    var financeTypeFilter by remember { mutableStateOf("ALL") }
+    var attendanceEventPickerExpanded by remember { mutableStateOf(false) }
+    var selectedAttendanceEventId by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -480,16 +492,23 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             try {
                 val result = withContext(Dispatchers.IO) {
                     val items = ZionAdminApi.moduleItems(token, module.key, churchId)
-                    val totals = if (module.key == "finance" && churchId.isNotBlank()) {
-                        ZionAdminApi.financeSummary(token, churchId)
+                    val overview = if (module.key == "finance" && churchId.isNotBlank()) {
+                        ZionAdminApi.financeOverview(token, churchId)
                     } else null
-                    Pair(items, totals)
+                    val events = if (module.key == "attendance" && churchId.isNotBlank()) {
+                        ZionAdminApi.attendanceEvents(token, churchId)
+                    } else emptyList()
+                    Triple(items, overview, events)
                 }
                 records = result.first
-                financeTotals = result.second
+                financeTotals = result.second?.optJSONObject("totals")
+                financeEvents = result.second?.optJSONArray("items")?.let { ZionAdminPermissions(it) } ?: emptyList()
+                attendanceEvents = result.third
             } catch (error: Exception) {
                 records = emptyList()
                 financeTotals = null
+                financeEvents = emptyList()
+                attendanceEvents = emptyList()
                 message = error.message ?: "Could not load this section."
             } finally {
                 loading = false
@@ -500,10 +519,27 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
     fun openEditor(module: ZionAdminModule, record: JSONObject?) {
         editorModule = module
         editingRecord = record
+        attendanceEventPickerExpanded = false
+        selectedAttendanceEventId = ""
         val defaults = module.fields.associate { field ->
             val existing = jsonValue(record, field.key)
             field.key to if (existing.isNotBlank()) existing else field.hint
         }.toMutableMap()
+        if (module.key == "attendance" && record == null) {
+            defaults["service_name"] = "Event"
+        }
+        if (module.key == "prayer_requests" && record == null) {
+            defaults["category"] = "OTHER"
+            defaults["urgency"] = "NORMAL"
+            defaults["preferred_contact"] = "NONE"
+            defaults["is_private"] = "1"
+        }
+        if (module.key == "finance" && record == null) {
+            defaults["entry_type"] = "INCOME"
+            defaults["category"] = "OFFERING"
+            defaults["event_id"] = ""
+            defaults["amount_minor"] = ""
+        }
         if (module.key == "donations" && record != null) {
             val savedAmounts = record.optString("suggested_amounts_json", "")
             defaults["suggested_amounts_json"] = runCatching {
@@ -566,12 +602,19 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                     payload.put("is_active", if (value == "0") 0 else 1)
                 }
                 val currentId = editingRecord?.optString("id").orEmpty().takeIf { it.isNotBlank() }
-                withContext(Dispatchers.IO) {
+                val saved = withContext(Dispatchers.IO) {
                     ZionAdminApi.saveModule(token, module.key, currentId, payload)
                 }
                 editorModule = null
                 editingRecord = null
-                message = module.title + " saved successfully."
+                selectedAttendanceEventId = ""
+                message = if (module.key == "attendance" && saved.optBoolean("already_exists")) {
+                    "This session already exists. Open the existing attendance row to review or edit it."
+                } else if (module.key == "prayer_requests") {
+                    "Prayer request saved privately for the selected church."
+                } else {
+                    module.title + " saved successfully."
+                }
                 loadModule(module, selectedChurch)
             } catch (error: Exception) {
                 message = error.message ?: "The record could not be saved."
@@ -595,13 +638,15 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
         editorModule = null
         records = emptyList()
         dashboard = null
+        financeEvents = emptyList()
+        attendanceEvents = emptyList()
+        searchQuery = ""
         message = "Signed out."
     }
 
     val visibleModules = ZION_ADMIN_MODULES.filter { module ->
         if (module.mainOnly && role != "MAIN_ADMIN") false
-        else if (role == "MAIN_ADMIN") true
-        else permissions.any { it.optString("module_key") == module.key && (it.optInt("can_view") == 1 || it.optInt("can_create") == 1) }
+        else permissions.any { it.optString("module_key") == module.key && (it.optInt("can_view") == 1 || it.optInt("can_create") == 1 || it.optInt("can_edit") == 1) }
     }
     val canCreate = selectedModule?.let { module ->
         role == "MAIN_ADMIN" || permissions.any { it.optString("module_key") == module.key && it.optInt("can_create") == 1 }
@@ -611,6 +656,9 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
     } ?: false
 
     fun openModule(module: ZionAdminModule) {
+        searchQuery = ""
+        memberStatusFilter = "ALL"
+        financeTypeFilter = "ALL"
         selectedModule = module
         val targetChurch = if (module.key == "attendance" && selectedChurch == "*")
             churches.firstOrNull()?.optString("id").orEmpty() else selectedChurch
