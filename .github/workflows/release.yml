@@ -1,4 +1,4 @@
-name: Signed Zion Play Store App Bundle
+name: Signed Zion User and Admin Play Store App Bundles
 
 on:
   workflow_dispatch:
@@ -56,15 +56,22 @@ jobs:
       - name: Generate Gradle Wrapper
         working-directory: zion-native-android-starter
         run: gradle wrapper --gradle-version 8.11.1 --distribution-type bin
-      - name: Build signed Play Store bundle
+      - name: Build both signed Play Store bundles
         working-directory: zion-native-android-starter
         run: |
           chmod +x ./gradlew
-          ./gradlew bundleRelease --no-daemon
-      - name: Upload signed AAB
+          ./gradlew :app:bundleRelease :admin-app:bundleRelease --no-daemon
+      - name: Upload Zion User AAB
         uses: actions/upload-artifact@v4
         with:
-          name: zion-play-store-aab
+          name: zion-user-play-store-aab
           path: zion-native-android-starter/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Zion Admin AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: zion-admin-play-store-aab
+          path: zion-native-android-starter/admin-app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 14
