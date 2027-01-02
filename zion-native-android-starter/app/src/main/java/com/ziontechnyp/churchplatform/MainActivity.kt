@@ -94,6 +94,7 @@ class MainActivity : ComponentActivity() {
     private var notificationDestination by mutableStateOf<String?>(null)
     private var pendingNotificationTab by mutableStateOf<String?>(null)
     private var pendingNotificationChurchId by mutableStateOf<String?>(null)
+    private var pendingNotificationTitle by mutableStateOf<String?>(null)
     private var selectedChurchId by mutableStateOf("")
     private var lastHomeBackPressAt = 0L
 
@@ -173,7 +174,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(pendingNotificationTab, pendingNotificationChurchId, churches, loadingChurches) {
+                LaunchedEffect(pendingNotificationTab, pendingNotificationChurchId, pendingNotificationTitle, churches, loadingChurches) {
                     if (loadingChurches || pendingNotificationTab == null) return@LaunchedEffect
                     val targetChurch = pendingNotificationChurchId
                     if (!targetChurch.isNullOrBlank() && churches.any { it.id == targetChurch }) {
@@ -191,8 +192,10 @@ class MainActivity : ComponentActivity() {
                         "groups" -> { libraryType = "groups"; activeTab = ZionTab.LIBRARY }
                         "home", null -> activeTab = ZionTab.HOME
                     }
+                    pendingNotificationTitle?.takeIf { it.isNotBlank() }?.let { searchQuery = it }
                     pendingNotificationTab = null
                     pendingNotificationChurchId = null
+                    pendingNotificationTitle = null
                 }
 
                 LaunchedEffect(selectedChurchId, activeTab, libraryType, searchQuery, refreshCounter) {
@@ -339,7 +342,7 @@ class MainActivity : ComponentActivity() {
                         selectChurch(item.churchId)
                         when (item.type) {
                             "events" -> activeTab = ZionTab.EVENTS
-                            "verses" -> activeTab = ZionTab.BIBLE
+                            "verses" -> { libraryType = "verses"; activeTab = ZionTab.LIBRARY }
                             "quizzes" -> activeTab = ZionTab.QUIZZES
                             "audiobooks", "videos", "groups" -> {
                                 libraryType = item.type
@@ -421,6 +424,7 @@ class MainActivity : ComponentActivity() {
         notificationDestination = "Opened from a notification: ${tab.replaceFirstChar { it.uppercase() }}"
         pendingNotificationTab = tab
         pendingNotificationChurchId = uri.getQueryParameter("church_id")
+        pendingNotificationTitle = uri.getQueryParameter("item_title")
     }
 
     private fun registerPushToken(churchId: String) {
