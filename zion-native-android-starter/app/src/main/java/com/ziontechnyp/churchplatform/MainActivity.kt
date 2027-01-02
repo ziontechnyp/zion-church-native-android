@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
         notificationPermissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-            if (granted && selectedChurchId.isNotBlank()) registerPushToken(selectedChurchId)
+            if (granted) registerPushToken(selectedChurchId)
         }
 
         setContent {
@@ -138,16 +138,13 @@ class MainActivity : ComponentActivity() {
                     try {
                         churches = withContext(Dispatchers.IO) { ZionApi.fetchChurches() }
                         if (selectedChurchId.isNotBlank() && churches.none { it.id == selectedChurchId }) {
+                            // A removed/inactive church falls back to the independent-user audience.
                             selectedChurchId = ""
-                        }
-                        if (selectedChurchId.isBlank() && churches.isNotEmpty()) {
-                            selectedChurchId = churches.first().id
                             getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
-                                .edit().putString(ZionMessagingService.KEY_CHURCH_ID, selectedChurchId).apply()
+                                .edit().putString(ZionMessagingService.KEY_CHURCH_ID, "").apply()
                         }
-                        if (selectedChurchId.isNotBlank() && canReceiveNotifications()) {
-                            registerPushToken(selectedChurchId)
-                        }
+                        // A blank church ID means "Others" (not part of a church).
+                        if (canReceiveNotifications()) registerPushToken(selectedChurchId)
                     } catch (error: Exception) {
                         churchError = error.message ?: "Network error"
                     } finally {
@@ -182,7 +179,7 @@ class MainActivity : ComponentActivity() {
                         ZionTab.QUIZZES -> "quizzes"
                         else -> null
                     }
-                    if (type != null && selectedChurchId.isNotBlank()) {
+                    if (type != null) {
                         contentLoading = true
                         contentError = null
                         try {
@@ -249,7 +246,7 @@ class MainActivity : ComponentActivity() {
                     quizFeedback = quizFeedback,
                     prayerStatus = prayerStatus,
                     prayerSubmitting = prayerSubmitting,
-                    onChurchSelected = { church -> selectChurch(church.id) },
+                    onChurchSelected = { church -> selectChurch(church?.id.orEmpty()) },
                     onToggleSave = { item ->
                         val added = ZionSavedLibrary.toggle(this@MainActivity, item)
                         savedItems = ZionSavedLibrary.load(this@MainActivity)
@@ -336,7 +333,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (selectedChurchId.isNotBlank() && canReceiveNotifications()) registerPushToken(selectedChurchId)
+        if (canReceiveNotifications()) registerPushToken(selectedChurchId)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -364,7 +361,7 @@ class MainActivity : ComponentActivity() {
 
     private fun requestNotificationPermissionOnFirstLaunch() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || canReceiveNotifications()) {
-            if (selectedChurchId.isNotBlank()) registerPushToken(selectedChurchId)
+            registerPushToken(selectedChurchId)
             return
         }
         val preferences = getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
@@ -443,7 +440,8 @@ class MainActivity : ComponentActivity() {
             "verses" -> "bible"
             else -> item.type.ifBlank { "songs" }
         }
-        val link = "https://ziontechnyp.github.io/church-management-platform/user/?church_id=${Uri.encode(item.churchId)}&tab=$tab&item_id=${Uri.encode(item.id)}"
+        val audienceQuery = if (item.churchId.isBlank()) "audience=OTHERS" else "church_id=${Uri.encode(item.churchId)}"
+        val link = "https://ziontechnyp.github.io/church-management-platform/user/?$audienceQuery&tab=$tab&item_id=${Uri.encode(item.id)}"
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, title)
@@ -487,7 +485,7 @@ private fun ZionApp(
     quizFeedback: Map<String, String>,
     prayerStatus: String?,
     prayerSubmitting: Boolean,
-    onChurchSelected: (ZionChurch) -> Unit,
+    onChurchSelected: (ZionChurch?) -> Unit,
     onToggleSave: (ZionContentItem) -> Unit,
     onRemoveSaved: (ZionContentItem) -> Unit,
     onShare: (ZionContentItem) -> Unit,
@@ -534,7 +532,7 @@ private fun ZionApp(
                     Text("Gospel Ministries", style = MaterialTheme.typography.labelSmall, color = Color(0xFF64748B))
                 }
                 Text(
-                    selectedChurch?.name ?: "Choose church",
+                    selectedChurch?.name ?: "Others",
                     style = MaterialTheme.typography.labelMedium,
                     color = Color(0xFF475569),
                     maxLines = 1,
@@ -556,8 +554,8 @@ private fun ZionApp(
                     onOpenUrl = onOpenUrl, onSelectType = onLibraryTypeSelected
                 )
                 ZionTab.BIBLE -> ZionBibleReaderScreen()
-                ZionTab.ACCOUNT -> ZionAccountScreen(selectedChurchId)
-                ZionTab.DONATE -> ZionDonationScreen(selectedChurchId)
+                ZionTab.ACCOUNT -> ZionAccountScreen(selectedChurchId, selectedChurch?.name)
+                ZionTab.DONATE -> ZionDonationScreen(selectedChurchId, selectedChurch?.name)
                 ZionTab.EVENTS -> ContentScreen(
                     title = "Church events", type = "events", church = selectedChurch, items = content,
                     loading = contentLoading, error = contentError, searchQuery = searchQuery,
@@ -599,7 +597,7 @@ private fun HomeScreen(
     churchError: String?,
     notificationDestination: String?,
     notice: String?,
-    onChurchSelected: (ZionChurch) -> Unit,
+    onChurchSelected: (ZionChurch?) -> Unit,
     onTabSelected: (ZionTab) -> Unit,
     onLibraryTypeSelected: (String) -> Unit
 ) {
@@ -659,27 +657,25 @@ private fun HomeScreen(
                 onTabSelected(ZionTab.CHURCHES)
             }
         }
-        if (selectedChurch == null) {
-            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Select your church", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text(if (loadingChurches) "Loading active churches…" else churchError
-                        ?: "Choose the church you attend to view its published content.")
-                    if (churches.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                        ChurchPicker(churches, null, onChurchSelected)
-                    }
+        Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text("Your content audience", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    if (selectedChurch == null) {
+                        "Others — you are not part of a church. You can still use Zion and see content published for Others and everyone."
+                    } else {
+                        "You are connected to ${selectedChurch.name}. Church-specific content and updates will appear here."
+                    },
+                    color = Color(0xFF64748B)
+                )
+                if (loadingChurches && churches.isEmpty()) {
+                    Text("Loading church choices…", color = Color(0xFF64748B))
+                } else if (!churchError.isNullOrBlank() && churches.isEmpty()) {
+                    Text(churchError, color = Color(0xFFB45309))
                 }
-            }
-        } else {
-            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("Your church", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text("You are connected to ${selectedChurch.name}.")
-                    Text("Published church content and updates will appear here.")
-                }
+                ChurchPicker(churches, selectedChurch, onChurchSelected)
+                Text("Church membership is not required. Choose Others if you do not belong to a listed church.",
+                    color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
             }
         }
         notificationDestination?.let {
@@ -709,7 +705,7 @@ private fun MoreScreen(onNavigate: (ZionTab) -> Unit) {
         MoreRow("?", "Quizzes and activities", "Answer published church quizzes") { onNavigate(ZionTab.QUIZZES) }
         MoreRow("♡", "Prayer requests", "Send a private request to your church") { onNavigate(ZionTab.PRAYER) }
         MoreRow("⌖", "Church directory", "Addresses and map directions") { onNavigate(ZionTab.CHURCHES) }
-        MoreRow("⚙", "About and church settings", "Change your selected church") { onNavigate(ZionTab.SETTINGS) }
+        MoreRow("⚙", "About and church settings", "Choose a church or use Zion as Others") { onNavigate(ZionTab.SETTINGS) }
         MoreRow("♙", "My account", "Sign in or manage your member profile") { onNavigate(ZionTab.ACCOUNT) }
         MoreRow("₹", "Give / Donate", "Support your church using your UPI app") { onNavigate(ZionTab.DONATE) }
     }
@@ -757,14 +753,23 @@ private fun HomeTile(
 
 @Composable
 private fun ChurchPicker(
-    churches: List<ZionChurch>, selected: ZionChurch?, onSelected: (ZionChurch) -> Unit
+    churches: List<ZionChurch>, selected: ZionChurch?, onSelected: (ZionChurch?) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-            Text(selected?.name ?: "Select your church")
+            Text(selected?.name ?: "Others — I am not part of a church")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("Others — I am not part of a church")
+                        Text("Use Zion without joining a church", style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                onClick = { expanded = false; onSelected(null) }
+            )
             churches.forEach { church ->
                 DropdownMenuItem(
                     text = {
@@ -1022,7 +1027,15 @@ private fun PrayerRequestScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Prayer request", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(church?.name ?: "Choose your church first.", color = Color(0xFF64748B))
+        Text(church?.name ?: "Others — not part of a church", color = Color(0xFF64748B))
+        if (church == null) {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF7ED))) {
+                Text(
+                    "Prayer requests are delivered to a local church team. Choose a church in the audience selector to send a request. You can continue using the rest of Zion as Others.",
+                    Modifier.padding(14.dp), color = Color(0xFF9A3412)
+                )
+            }
+        }
         Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("How can we pray with you?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -1179,7 +1192,7 @@ private fun SavedScreen(
 private fun SettingsScreen(
     selectedChurch: ZionChurch?,
     churches: List<ZionChurch>,
-    onChurchSelected: (ZionChurch) -> Unit
+    onChurchSelected: (ZionChurch?) -> Unit
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -1188,9 +1201,11 @@ private fun SettingsScreen(
         Text("About Zion", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(Modifier.padding(16.dp)) {
-                Text("Your church", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Your church (optional)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                Text(selectedChurch?.name ?: "No church selected")
+                Text(selectedChurch?.name ?: "Others — I am not part of a church")
+                Text("Choose a church or select Others. You do not need to be a church member to use Zion.",
+                    color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(10.dp))
                 ChurchPicker(churches, selectedChurch, onChurchSelected)
             }
