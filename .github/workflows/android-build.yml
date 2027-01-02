@@ -47,6 +47,24 @@ jobs:
           yes | sdkmanager --licenses
           sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
 
+      - name: Verify User and Admin are independent Android packages
+        working-directory: zion-native-android-starter
+        shell: bash
+        run: |
+          set -euo pipefail
+          user_id="$(sed -n 's/.*applicationId = "\(.*\)"/\1/p' app/build.gradle.kts | head -n 1)"
+          admin_id="$(sed -n 's/.*applicationId = "\(.*\)"/\1/p' admin-app/build.gradle.kts | head -n 1)"
+          test -n "$user_id"
+          test -n "$admin_id"
+          test "$user_id" != "$admin_id"
+          grep -Fq "android:label=\"Zion User\"" app/src/main/AndroidManifest.xml
+          grep -Fq "android:label=\"Zion Admin\"" admin-app/src/main/AndroidManifest.xml
+          grep -Fq "\"package_name\": \"$user_id\"" app/google-services.json
+          grep -Fq 'com.google.gms.google-services' app/build.gradle.kts
+          ! grep -Fq 'com.google.gms.google-services' admin-app/build.gradle.kts
+          ! grep -Eq 'ZionAdminScreen|ZionAdminApi|showAdminPanel|Administrator panel|onOpenAdmin' app/src/main/java/com/ziontechnyp/churchplatform/MainActivity.kt
+          ! grep -REq 'ZionApi|ZionMemberApi|ZionTab|FirebaseMessaging' admin-app/src/main/java/com/ziontechnyp/churchadmin
+          echo "Verified separate app IDs: User=$user_id; Admin=$admin_id"
       - name: Generate Gradle Wrapper
         working-directory: zion-native-android-starter
         run: gradle wrapper --gradle-version 8.11.1 --distribution-type bin
