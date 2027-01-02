@@ -991,6 +991,10 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             onBodyChange = { notificationBody = it },
             audience = notificationAudience,
             onAudienceChange = { notificationAudience = it },
+            onChurchChange = { churchId ->
+                selectedChurch = churchId
+                selectedModule?.let { loadModule(it, churchId) }
+            },
             destination = notificationDestination,
             onDestinationChange = { notificationDestination = it },
             busy = notificationBusy,
@@ -1117,6 +1121,7 @@ private fun ZionAdminComposeNotificationDialog(
     onBodyChange: (String) -> Unit,
     audience: String,
     onAudienceChange: (String) -> Unit,
+    onChurchChange: (String) -> Unit,
     destination: String,
     onDestinationChange: (String) -> Unit,
     busy: Boolean,
@@ -1137,6 +1142,7 @@ private fun ZionAdminComposeNotificationDialog(
     )
     var audienceExpanded by remember { mutableStateOf(false) }
     var destinationExpanded by remember { mutableStateOf(false) }
+    var churchExpanded by remember { mutableStateOf(false) }
     val churchName = churches.firstOrNull { it.optString("id") == selectedChurch }?.optString("name")
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1166,7 +1172,20 @@ private fun ZionAdminComposeNotificationDialog(
                     }
                 }
                 if (audience == "CHURCH") {
-                    Text("Selected church: " + (churchName ?: "Choose one church before sending."),
+                    Box {
+                        OutlinedButton(onClick = { churchExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text(churchName ?: "Choose one church")
+                        }
+                        DropdownMenu(expanded = churchExpanded, onDismissRequest = { churchExpanded = false }) {
+                            churches.forEach { church ->
+                                DropdownMenuItem(text = { Text(church.optString("name")) }, onClick = {
+                                    onChurchChange(church.optString("id"))
+                                    churchExpanded = false
+                                })
+                            }
+                        }
+                    }
+                    Text("Notifications will go only to devices registered for this church.",
                         color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
                 }
                 Text("Open destination", fontWeight = FontWeight.SemiBold)
