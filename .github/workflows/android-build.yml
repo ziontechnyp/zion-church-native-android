@@ -6,6 +6,8 @@ on:
     paths:
       - "zion-native-android-starter/**"
       - ".github/workflows/android-build.yml"
+      - ".github/workflows/release-user.yml"
+      - ".github/workflows/release-admin.yml"
   push:
     branches: [main, "feature/firebase-android-push", "feature/member-bible-quiz-upi-release"]
     paths:
@@ -49,11 +51,13 @@ jobs:
         working-directory: zion-native-android-starter
         run: gradle wrapper --gradle-version 8.11.1 --distribution-type bin
 
-      - name: Build both independent apps
+      - name: Build debug APKs and verify both Play release bundles
         working-directory: zion-native-android-starter
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug :admin-app:assembleDebug --no-daemon
+          ./gradlew :app:assembleDebug :admin-app:assembleDebug :app:bundleRelease :admin-app:bundleRelease --no-daemon
+          test -s app/build/outputs/bundle/release/app-release.aab
+          test -s admin-app/build/outputs/bundle/release/admin-app-release.aab
 
       - name: Upload Zion User APK
         uses: actions/upload-artifact@v4
