@@ -1331,6 +1331,24 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                             }
                         }
                     }
+                    if (role == "MAIN_ADMIN") {
+                        item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                border = BorderStroke(1.dp, Color(0xFFE1E8F0))
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Bible & Study Library", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color(0xFF182230))
+                                    Text("Install the default Telugu Bible and add shared study PDFs. Only Main Admin can change this library.",
+                                        style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                                    Button(onClick = { showStudyLibrary = true; loadStudyResources() }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Manage Bible & Study Library")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (managementModules.isNotEmpty()) {
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -2080,6 +2098,90 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             }
         )
     }
+    if (showStudyLibrary && role == "MAIN_ADMIN") {
+        AlertDialog(
+            onDismissRequest = { if (!studyLibraryBusy) showStudyLibrary = false },
+            title = { Text("Bible & Study Library", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Main Admin only. Members can ask questions in Bible Study Chat, but they cannot add, upload or modify library content.",
+                        style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                    Button(
+                        onClick = {
+                            if (!studyLibraryBusy) {
+                                studyLibraryBusy = true
+                                studyLibraryMessage = "Starting Telugu Bible import…"
+                                scope.launch {
+                                    try {
+                                        val published = withContext(Dispatchers.IO) {
+                                            ZionAdminApi.installDefaultTeluguIrv(token) { progress ->
+                                                scope.launch { studyLibraryMessage = progress }
+                                            }
+                                        }
+                                        studyLibraryMessage = "Default Telugu IRV installed: " + published.optInt("books") +
+                                            " books · " + published.optInt("verses") + " verses."
+                                    } catch (error: Exception) {
+                                        studyLibraryMessage = error.message ?: "Telugu Bible import failed."
+                                    } finally {
+                                        studyLibraryBusy = false
+                                        loadStudyResources()
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !studyLibraryBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (studyLibraryBusy) "Import running…" else "Install default Telugu IRV Bible") }
+                    Text("Indian Revised Version Telugu 2019 · CC BY-SA 4.0 · Full Bible. The source copyright and licence attribution are stored with the translation.",
+                        color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                    Divider()
+                    Text("Add a study PDF", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(
+                        value = studyPdfTitle, onValueChange = { studyPdfTitle = it.take(120) },
+                        label = { Text("PDF title") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        enabled = !studyLibraryBusy
+                    )
+                    OutlinedTextField(
+                        value = studyPdfLanguage, onValueChange = { studyPdfLanguage = it.take(30) },
+                        label = { Text("Language") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        enabled = !studyLibraryBusy
+                    )
+                    OutlinedButton(
+                        onClick = { studyPdfPicker.launch(arrayOf("application/pdf")) },
+                        enabled = !studyLibraryBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Choose and upload PDF (up to 4 MiB)") }
+                    Text("Free indexing accepts PDFs with selectable text. Scanned-image PDFs are not OCR-processed.",
+                        color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Shared library", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = { loadStudyResources() }, enabled = !studyLibraryBusy) { Text("Refresh") }
+                    }
+                    if (studyLibraryLoading) Text("Loading resources…", color = Color(0xFF667085))
+                    if (studyResources.isEmpty() && !studyLibraryLoading) Text("No study PDFs have been added yet.", color = Color(0xFF667085))
+                    studyResources.forEach { resource ->
+                        Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFFF4F6FB)) {
+                            Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(resource.optString("title", resource.optString("filename", "Study PDF")),
+                                    fontWeight = FontWeight.SemiBold, color = Color(0xFF182230))
+                                Text(resource.optString("language", "Unknown") + " · " +
+                                    String.format(java.util.Locale.ROOT, "%.2f MiB", resource.optLong("byte_size", 0L).toDouble() / (1024.0 * 1024.0)),
+                                    color = Color(0xFF667085), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    if (studyLibraryMessage.isNotBlank()) Text(studyLibraryMessage, color = Color(0xFF294DAA), style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStudyLibrary = false }, enabled = !studyLibraryBusy) { Text("Close") }
+            }
+        )
+    }
+
 }
 
 @Composable
