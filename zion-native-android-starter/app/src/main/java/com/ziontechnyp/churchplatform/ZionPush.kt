@@ -37,6 +37,8 @@ data class ZionChurch(
     val country: String = "",
     val website: String = "",
     val photoUrl: String = "",
+    val phone: String = "",
+    val welcomeMessage: String = "",
     val latitude: Double? = null,
     val longitude: Double? = null
 )
@@ -96,6 +98,8 @@ internal object ZionApi {
                             country = item.optString("country"),
                             website = item.optString("website"),
                             photoUrl = item.optString("logo_url"),
+                            phone = item.optString("phone"),
+                            welcomeMessage = item.optString("welcome_message"),
                             latitude = if (item.isNull("latitude")) null else item.optDouble("latitude"),
                             longitude = if (item.isNull("longitude")) null else item.optDouble("longitude")
                         )
