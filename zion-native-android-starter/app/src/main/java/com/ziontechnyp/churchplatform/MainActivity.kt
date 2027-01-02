@@ -51,6 +51,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -570,6 +571,17 @@ private fun ZionApp(
 
     Scaffold(
         containerColor = Color(0xFFF6F7FB),
+        floatingActionButton = {
+            if (activeTab == ZionTab.HOME) {
+                SmallFloatingActionButton(
+                    onClick = { onTabSelected(ZionTab.CHAT); onSearchChanged("") },
+                    containerColor = Color(0xFF174C4A),
+                    contentColor = Color.White
+                ) {
+                    Text("✧", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
         bottomBar = {
             NavigationBar(containerColor = Color.White) {
                 mainTabs.forEach { tab ->
