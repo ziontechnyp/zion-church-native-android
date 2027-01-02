@@ -31,19 +31,38 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 private const val ZION_ADMIN_API = "https://church-management-platform-api.zion-church-admin.workers.dev"
-private const val ZION_ADMIN_PREFS = "zion_native_admin"
+private const val ZION_ADMIN_PREFS = "zion_admin_secure"
+private const val ZION_ADMIN_LEGACY_PREFS = "zion_native_admin"
 private const val ZION_ADMIN_TOKEN = "admin_session"
 
 internal object ZionAdminApi {
-    fun savedToken(context: Context): String =
-        context.getSharedPreferences(ZION_ADMIN_PREFS, Context.MODE_PRIVATE).getString(ZION_ADMIN_TOKEN, "").orEmpty()
+    private fun securePreferences(context: Context) =
+        ZionSecurePreferences.get(context, ZION_ADMIN_PREFS)
+
+    fun savedToken(context: Context): String {
+        return try {
+            val secure = securePreferences(context)
+            val current = secure.getString(ZION_ADMIN_TOKEN, "").orEmpty()
+            if (current.isNotBlank()) return current
+            val legacyPrefs = context.getSharedPreferences(ZION_ADMIN_LEGACY_PREFS, Context.MODE_PRIVATE)
+            val legacy = legacyPrefs.getString(ZION_ADMIN_TOKEN, "").orEmpty()
+            if (legacy.isNotBlank()) secure.edit().putString(ZION_ADMIN_TOKEN, legacy).apply()
+            legacyPrefs.edit().remove(ZION_ADMIN_TOKEN).apply()
+            legacy
+        } catch (_: Exception) {
+            context.getSharedPreferences(ZION_ADMIN_LEGACY_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+            ""
+        }
+    }
 
     fun saveToken(context: Context, token: String) {
-        context.getSharedPreferences(ZION_ADMIN_PREFS, Context.MODE_PRIVATE).edit().putString(ZION_ADMIN_TOKEN, token).apply()
+        securePreferences(context).edit().putString(ZION_ADMIN_TOKEN, token).apply()
+        context.getSharedPreferences(ZION_ADMIN_LEGACY_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
     fun clearToken(context: Context) {
-        context.getSharedPreferences(ZION_ADMIN_PREFS, Context.MODE_PRIVATE).edit().remove(ZION_ADMIN_TOKEN).apply()
+        runCatching { securePreferences(context).edit().remove(ZION_ADMIN_TOKEN).apply() }
+        context.getSharedPreferences(ZION_ADMIN_LEGACY_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
