@@ -471,6 +471,7 @@ private val ZION_ADMIN_MODULES = listOf(
     ZionAdminModule("churches", "Churches", "Create and maintain church profiles.", listOf(
         af("name", "Church name", true), af("code", "Church code", true), af("email", "Email"),
         af("phone", "Phone"), af("website", "Website URL"), af("logo_url", "Church photo URL (HTTPS)"),
+        af("welcome_message", "User App welcome message", multiline = true, hint = "Grow in faith.\nStay connected."),
         af("address_line1", "Address line 1"), af("address_line2", "Address line 2"),
         af("city", "City"), af("state", "State"), af("postal_code", "Postal / PIN code"),
         af("country", "Country", hint = "India"), af("latitude", "Map latitude"),
