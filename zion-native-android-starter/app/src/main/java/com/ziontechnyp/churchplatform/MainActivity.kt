@@ -172,7 +172,8 @@ class MainActivity : ComponentActivity() {
                         "events" -> activeTab = ZionTab.EVENTS
                         "songs" -> { libraryType = "songs"; activeTab = ZionTab.LIBRARY }
                         "quotes" -> { libraryType = "quotes"; activeTab = ZionTab.LIBRARY }
-                        "verses", "bible" -> activeTab = ZionTab.BIBLE
+                        "verses" -> { libraryType = "verses"; activeTab = ZionTab.LIBRARY }
+                        "bible" -> activeTab = ZionTab.BIBLE
                         "quizzes" -> activeTab = ZionTab.QUIZZES
                         "audiobooks" -> { libraryType = "audiobooks"; activeTab = ZionTab.LIBRARY }
                         "videos" -> { libraryType = "videos"; activeTab = ZionTab.LIBRARY }
@@ -866,6 +867,7 @@ private fun ContentScreen(
                 listOf(
                     "songs" to "Songs",
                     "quotes" to "Encouragement",
+                    "verses" to "Daily verses",
                     "audiobooks" to "Audiobooks",
                     "videos" to "Videos",
                     "groups" to "Groups"
