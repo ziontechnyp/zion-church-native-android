@@ -218,12 +218,18 @@ internal object ZionApi {
         return request("/api/public/quizzes/${encode(quizId)}/submit", "POST", body)
     }
 
-    fun submitPrayerRequest(churchId: String, requestText: String, displayName: String, isPrivate: Boolean): JSONObject {
+    fun submitPrayerRequest(fields: Map<String, String>, isPrivate: Boolean): JSONObject {
         val body = JSONObject()
-            .put("church_id", churchId)
-            .put("request_text", requestText)
-            .put("display_name", displayName)
+            .put("request_text", fields["request_text"].orEmpty())
+            .put("display_name", fields["display_name"].orEmpty())
+            .put("requester_email", fields["requester_email"].orEmpty())
+            .put("requester_phone", fields["requester_phone"].orEmpty())
+            .put("requester_city", fields["requester_city"].orEmpty())
+            .put("category", fields["category"] ?: "OTHER")
+            .put("urgency", fields["urgency"] ?: "NORMAL")
+            .put("preferred_contact", fields["preferred_contact"] ?: "NONE")
             .put("is_private", isPrivate)
+        fields["church_id"]?.takeIf { it.isNotBlank() }?.let { body.put("church_id", it) }
         return request("/api/public/prayer-requests", "POST", body)
     }
 
@@ -473,8 +479,9 @@ class ZionMessagingService : FirebaseMessagingService() {
         super.onNewToken(token)
         val preferences = getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         val churchId = preferences.getString(KEY_CHURCH_ID, "").orEmpty()
-        // No saved church means this device belongs to the Others audience.
-        if (canReceiveNotifications()) {
+        val audienceChosen = preferences.getBoolean(KEY_AUDIENCE_PROMPTED, false)
+        // No saved church means this device belongs to the Others audience, but only after first-open choice.
+        if (audienceChosen && canReceiveNotifications()) {
             Thread {
                 runCatching { ZionApi.registerPushToken(token, churchId) }
                     .onSuccess {
@@ -525,5 +532,6 @@ class ZionMessagingService : FirebaseMessagingService() {
         const val KEY_CHURCH_ID = "selected_church_id"
         const val KEY_FCM_TOKEN = "firebase_messaging_token"
         const val KEY_NOTIFICATION_PROMPTED = "notification_permission_prompted"
+        const val KEY_AUDIENCE_PROMPTED = "audience_prompted"
     }
 }
