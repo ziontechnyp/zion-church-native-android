@@ -78,8 +78,7 @@ import kotlinx.coroutines.withContext
 private enum class ZionTab(val label: String, val symbol: String) {
     HOME("Home", "⌂"),
     LIBRARY("Library", "♫"),
-    BIBLE("Bible", "✝"),
-    CHAT("Bible Chat", "✧"),
+    CHAT("AI Chat", "✧"),
     EVENTS("Events", "▣"),
     MORE("More", "•••"),
     QUIZZES("Quizzes", "?"),
@@ -140,7 +139,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = true) {
                     when (activeTab) {
                         ZionTab.HOME -> handleHomeBackPress()
-                        ZionTab.LIBRARY, ZionTab.BIBLE, ZionTab.EVENTS, ZionTab.MORE -> {
+                        ZionTab.LIBRARY, ZionTab.EVENTS, ZionTab.MORE -> {
                             lastHomeBackPressAt = 0L
                             activeTab = ZionTab.HOME
                             searchQuery = ""
@@ -187,7 +186,7 @@ class MainActivity : ComponentActivity() {
                         "songs" -> { libraryType = "songs"; activeTab = ZionTab.LIBRARY }
                         "quotes" -> { libraryType = "quotes"; activeTab = ZionTab.LIBRARY }
                         "verses" -> { libraryType = "verses"; activeTab = ZionTab.LIBRARY }
-                        "bible" -> activeTab = ZionTab.BIBLE
+                        "bible" -> { libraryType = "verses"; activeTab = ZionTab.LIBRARY }
                         "quizzes" -> activeTab = ZionTab.QUIZZES
                         "audiobooks" -> { libraryType = "audiobooks"; activeTab = ZionTab.LIBRARY }
                         "videos" -> { libraryType = "videos"; activeTab = ZionTab.LIBRARY }
@@ -479,7 +478,7 @@ class MainActivity : ComponentActivity() {
             else -> listOf(item.title, item.body, item.startAt, item.venue).filter { it.isNotBlank() }.joinToString("\n")
         }
         val tab = when (item.type) {
-            "verses" -> "bible"
+            "verses" -> "verses"
             else -> item.type.ifBlank { "songs" }
         }
         val audienceQuery = if (item.churchId.isBlank()) "audience=OTHERS" else "church_id=${Uri.encode(item.churchId)}"
@@ -540,7 +539,7 @@ private fun ZionApp(
     onOpenSavedItem: (ZionContentItem) -> Unit
 ) {
     val selectedChurch = churches.firstOrNull { it.id == selectedChurchId }
-    val mainTabs = listOf(ZionTab.HOME, ZionTab.LIBRARY, ZionTab.BIBLE, ZionTab.EVENTS, ZionTab.MORE)
+    val mainTabs = listOf(ZionTab.HOME, ZionTab.LIBRARY, ZionTab.EVENTS, ZionTab.MORE)
     val selectedNavTab = if (activeTab in listOf(
             ZionTab.QUIZZES, ZionTab.PRAYER, ZionTab.CHURCHES, ZionTab.SAVED, ZionTab.SETTINGS, ZionTab.ACCOUNT, ZionTab.DONATE, ZionTab.CHAT
         )) ZionTab.MORE else activeTab
@@ -639,7 +638,6 @@ private fun ZionApp(
                     onToggleSave = onToggleSave, onShare = onShare, onToggleReminder = onToggleReminder,
                     onOpenUrl = onOpenUrl, onSelectType = onLibraryTypeSelected
                 )
-                ZionTab.BIBLE -> ZionBibleReaderScreen()
                 ZionTab.CHAT -> ZionBibleChatScreen()
                 ZionTab.ACCOUNT -> ZionAccountScreen(selectedChurchId, selectedChurch?.name)
                 ZionTab.DONATE -> ZionDonationScreen(selectedChurchId, selectedChurch?.name)
