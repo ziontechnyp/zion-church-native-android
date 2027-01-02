@@ -1,52 +1,70 @@
-# Zion Church — Native Android app
+# Zion Church — native Android User and Admin app
 
-This repository builds the Zion user app natively with Kotlin and Jetpack Compose. It is not a WebView wrapper.
+This is the native Android client for the Zion multi-church platform. The app is written in Kotlin and Jetpack Compose. Its User and Admin experiences are native screens; the Admin panel is not a web page inside a WebView.
 
-## User app areas
+## Required platform architecture
 
-- **Home:** shortcuts to church content and community functions.
-- **Church library:** songs, encouragement, audiobooks, videos and groups.
-- **Daily Bible:** published daily verses with Bible references and sharing/saving.
-- **Events:** church events, details, media links and local reminders.
-- **Quizzes:** published church quiz activities with server-side answer checking.
-- **Prayer:** submit a prayer request to the selected church; private is selected by default.
-- **Church directory:** select a church and open map directions.
-- **Saved:** save and reopen published items on this device.
-- **More / About:** church selection and links to secondary app areas.
+- **Android:** one native application with both User and Admin experiences.
+- **iOS:** website-only access through Safari for User and Admin.
+- **Shared data:** all clients connect to the same Cloudflare Worker API and D1 database. Do not introduce a second Admin database or separate content store.
+
+The main platform repository is https://github.com/ziontechnyp/church-management-platform. The current API is https://church-management-platform-api.zion-church-admin.workers.dev.
+
+## Native User experience
+
+- Home, church selection and Others audience
+- Songs, encouragement, media and group library
+- Daily verses and Bible reader
+- Events, quizzes and prayer requests
+- Member profile and sign-in
+- UPI donation handoff to installed payment apps
+- Saved items, local event reminders and FCM notification routing
+
+The Bible reader downloads only translations marked as permitted for offline use. Do not package or distribute copyrighted translations without the required licence.
+
+## Native Admin experience
+
+Open **More → Administrator panel** in the Android app and sign in with an existing Admin account. Admin and member sessions are separate.
+
+The Admin client uses the same protected server routes as the web Admin and respects Main Admin and Small Admin role assignments. Current native sections include:
+
+- Main Admin overview and church selection
+- Church records and member profiles
+- Attendance sessions and per-member marking
+- Events, songs, encouragement, daily verses, quizzes, groups and media
+- Prayer request review and status updates
+- Finance entries and event/general balance summaries
+- Push notification history and published-content notification actions
+- Access, transfer and notification approvals
+- Small Admin account activation/deactivation
+
+Server-side permission checks remain authoritative. Hiding a screen in Android is not treated as security.
 
 ## App behavior
 
-- Child areas return to their parent navigation on Android Back.
-- On Home, Back once shows “Press back again to exit”; a second Back within two seconds exits.
-- Published content previously loaded is cached for offline viewing.
-- Android notification permission is requested automatically on an eligible first launch. Push token registration happens in the background. There is no in-app notification settings or enable-notifications screen.
-- Notification taps can open their target app section.
-- Event reminders are scheduled locally for approximately 30 minutes before the selected event.
-
-## Backend requirements
-
-The expanded user app uses the public API branch in the separate `ziontechnyp/church-management-platform` repository:
-- `feature/native-user-platform-services`
-- Draft backend PR: https://github.com/ziontechnyp/church-management-platform/pull/1
-- D1 migration: `worker/migrations/0007_native_user_platform.sql`
-
-Before the new Bible, quiz, audiobook/video and prayer-request endpoints are available in production, the backend PR must be reviewed/merged, migration 0007 applied once, and the updated Worker deployed. Do not apply the migration twice.
-
-Existing public songs, encouragement and events continue to use the current API. Public user app screens do not expose private member records or attendance.
+- Android Back navigates to the parent screen; Home uses a double-Back exit confirmation.
+- Previously loaded public content is cached for offline reading where supported.
+- FCM registration is automatic after the user chooses a church or Others audience.
+- Notification taps navigate to their target content section.
+- Event reminders are scheduled locally for approximately 30 minutes before the event.
 
 ## Build a testing APK
 
-1. Open this repository's **Actions** tab.
+1. Open the repository's Actions tab.
 2. Select **Build Zion Church Android APK**.
-3. Open the latest successful run for the latest feature-branch commit.
-4. Download the `zion-church-debug-apk` artifact and extract the APK.
+3. Open the latest successful run for the latest main commit.
+4. Download and extract the zion-church-debug-apk artifact.
 
-The workflow installs JDK 17 and Android SDK API 36 and runs `assembleDebug`.
+The workflow uses JDK 17 and Android SDK API 36 and runs assembleDebug. A debug APK is for testing only, not a production release.
 
-**Important:** this is a debug/testing APK, not a Play Store release. A production release still needs release signing, protected signing-key storage, privacy/data-safety review, Play Console setup and real-device testing.
+## Production release
+
+See PLAY_STORE_RELEASE.md for upload-keystore creation, protected GitHub Actions secrets and the signed AAB workflow. The workflow builds an AAB; it does not publish to Google Play.
+
+Before Play submission, test on physical devices, configure signing and Play Console, verify notifications, payment handoff and media providers, complete privacy/data-safety declarations, and replace all publisher/contact placeholders.
 
 ## Package identity
 
-Android application ID: `com.ziontechnyp.churchplatform`.
+Android application ID: com.ziontechnyp.churchplatform.
 
-Do not commit service-account private keys, admin passwords or other secrets to this repository.
+Never commit keystore files, signing passwords, Firebase service-account private keys, admin passwords or real member/financial data to this repository.
