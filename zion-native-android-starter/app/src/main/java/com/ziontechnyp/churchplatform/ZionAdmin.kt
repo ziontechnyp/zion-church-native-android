@@ -126,6 +126,17 @@ internal object ZionAdminApi {
     fun financeSummary(token: String, churchId: String): JSONObject =
         call("/api/finance/events?church_id=" + enc(churchId), token = token).optJSONObject("totals") ?: JSONObject()
 
+    fun attendanceDetails(token: String, sessionId: String): JSONObject =
+        call("/api/attendance/" + enc(sessionId) + "/records", token = token)
+
+    fun saveAttendance(token: String, sessionId: String, statuses: Map<String, String>): JSONObject {
+        val rows = JSONArray()
+        statuses.forEach { (memberId, status) ->
+            if (status.isNotBlank()) rows.put(JSONObject().put("member_id", memberId).put("status", status))
+        }
+        return call("/api/attendance/" + enc(sessionId) + "/records", "POST", JSONObject().put("records", rows), token)
+    }
+
     fun saveModule(token: String, module: String, id: String?, payload: JSONObject): JSONObject {
         if (module == "churches") {
             return if (id.isNullOrBlank()) call("/api/churches", "POST", payload, token)
@@ -328,6 +339,9 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
     var editingRecord by remember { mutableStateOf<JSONObject?>(null) }
     var formValues by remember { mutableStateOf(emptyMap<String, String>()) }
     var expandedChurchPicker by remember { mutableStateOf(false) }
+    var attendanceSession by remember { mutableStateOf<JSONObject?>(null) }
+    var attendanceMembers by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var attendanceStatuses by remember { mutableStateOf(emptyMap<String, String>()) }
 
     fun loadProfile(activeToken: String) {
         scope.launch {
@@ -754,6 +768,25 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                                 }
                                             }, enabled = !submitting) { Text("Reject") }
                                         }
+                                        if (module.key == "attendance") {
+                                            OutlinedButton(onClick = {
+                                                scope.launch {
+                                                    submitting = true
+                                                    try {
+                                                        val detail = withContext(Dispatchers.IO) {
+                                                            ZionAdminApi.attendanceDetails(token, item.optString("id"))
+                                                        }
+                                                        attendanceSession = detail.optJSONObject("session") ?: item
+                                                        attendanceMembers = ZionAdminPermissions(detail.optJSONArray("members"))
+                                                        attendanceStatuses = attendanceMembers.associate {
+                                                            it.optString("member_id") to it.optString("status")
+                                                        }
+                                                    } catch (error: Exception) {
+                                                        message = error.message ?: "Could not load attendance members."
+                                                    } finally { submitting = false }
+                                                }
+                                            }, enabled = !submitting) { Text("Mark attendance") }
+                                        }
                                         if (module.key == "admins") {
                                             val currentlyActive = item.optInt("is_active") == 1
                                             OutlinedButton(onClick = {
@@ -826,6 +859,90 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             }
         }
     }
+    attendanceSession?.let { session ->
+        ZionAttendanceDialog(
+            session = session,
+            members = attendanceMembers,
+            statuses = attendanceStatuses,
+            onStatusChange = { memberId, status -> attendanceStatuses = attendanceStatuses + (memberId to status) },
+            onDismiss = { attendanceSession = null },
+            onSave = {
+                scope.launch {
+                    submitting = true
+                    try {
+                        val saved = withContext(Dispatchers.IO) {
+                            ZionAdminApi.saveAttendance(token, session.optString("id"), attendanceStatuses)
+                        }
+                        message = "Attendance saved for " + saved.optInt("saved") + " members."
+                        attendanceSession = null
+                        selectedModule?.let { loadModule(it, selectedChurch) }
+                    } catch (error: Exception) {
+                        message = error.message ?: "Attendance could not be saved."
+                    } finally { submitting = false }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ZionAttendanceDialog(
+    session: JSONObject,
+    members: List<JSONObject>,
+    statuses: Map<String, String>,
+    onStatusChange: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit
+) {
+    val choices = listOf("PRESENT", "ABSENT", "LATE", "EARLY_OUT", "HALF_DAY", "ON_LEAVE")
+    var expandedMember by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text("Mark attendance", fontWeight = FontWeight.Bold)
+                Text(session.optString("title") + " · " + session.optString("session_date"),
+                    color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Choose a status for each person. Only members with a selected status will be saved.",
+                    color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+                members.forEach { member ->
+                    val id = member.optString("member_id")
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(member.optString("name", "Member"), fontWeight = FontWeight.SemiBold)
+                            Text(member.optString("member_code"), color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Box {
+                            OutlinedButton(onClick = { expandedMember = if (expandedMember == id) "" else id }) {
+                                Text(statuses[id]?.ifBlank { "Not marked" } ?: "Not marked")
+                            }
+                            DropdownMenu(expanded = expandedMember == id, onDismissRequest = { expandedMember = "" }) {
+                                choices.forEach { choice ->
+                                    DropdownMenuItem(text = { Text(choice.replace("_", " ")) }, onClick = {
+                                        onStatusChange(id, choice)
+                                        expandedMember = ""
+                                    })
+                                }
+                                DropdownMenuItem(text = { Text("Clear") }, onClick = {
+                                    onStatusChange(id, "")
+                                    expandedMember = ""
+                                })
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                }
+                if (members.isEmpty()) Text("No active members are available for this attendance session.")
+            }
+        },
+        confirmButton = { Button(onClick = onSave, enabled = members.isNotEmpty() && statuses.values.any { it.isNotBlank() }) { Text("Save attendance") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable
