@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -1353,8 +1354,12 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                                 Text(zionAdminRecordTitle(item), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = Color(0xFF182230))
                                                 Text(zionAdminRecordSubtitle(item, module.key), color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
                                             }
-                                            val status = item.optString("status").uppercase().ifBlank {
-                                                if (module.key == "groups" && item.optInt("is_active") == 1) "ACTIVE" else module.title.uppercase()
+                                            val status = when (module.key) {
+                                                "churches" -> if (item.optInt("is_active", 1) == 1) "ACTIVE" else "INACTIVE"
+                                                "finance" -> item.optString("entry_type").uppercase().ifBlank { "TRANSACTION" }
+                                                "attendance" -> if (item.optInt("marked_count") > 0) "MARKED" else "NOT MARKED"
+                                                "groups" -> if (item.optInt("is_active") == 1) "ACTIVE" else "INACTIVE"
+                                                else -> item.optString("status").uppercase().ifBlank { module.title.uppercase() }
                                             }
                                             val statusColor = when (status) {
                                                 "PUBLISHED", "ACTIVE", "APPROVED", "PRESENT" -> Color(0xFF16856E)
@@ -1452,10 +1457,15 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                                         scope.launch {
                                                             submitting = true
                                                             try {
-                                                                withContext(Dispatchers.IO) {
+                                                                val reviewed = withContext(Dispatchers.IO) {
                                                                     ZionAdminApi.reviewApproval(token, item.optString("approval_type"), item.optString("id"), true)
                                                                 }
-                                                                message = "Request approved."
+                                                                message = if (item.optString("approval_type") == "NOTIFICATION") {
+                                                                    val delivery = reviewed.optJSONObject("delivery") ?: JSONObject()
+                                                                    val status = reviewed.optString("status")
+                                                                    if (status == "NO_SUBSCRIBERS") "Notification approved, but no registered devices were found."
+                                                                    else "Notification approved · Firebase accepted " + delivery.optInt("sent") + " devices; failed: " + delivery.optInt("failed") + "."
+                                                                } else "Request approved."
                                                                 loadModule(module, selectedChurch)
                                                             } catch (error: Exception) { message = error.message ?: "Could not approve request." }
                                                             finally { submitting = false }
@@ -1484,7 +1494,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                                     shape = RoundedCornerShape(11.dp)
                                                 ) { Text("Reject") }
                                             }
-                                            if (module.key == "attendance") {
+                                            if (module.key == "attendance" && (canView || canCreate || canEdit)) {
                                                 OutlinedButton(
                                                     onClick = {
                                                         scope.launch {
@@ -1594,8 +1604,15 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                                         scope.launch {
                                                             submitting = true
                                                             try {
-                                                                withContext(Dispatchers.IO) { ZionAdminApi.reviewNotification(token, item.optString("id"), true) }
-                                                                message = "Notification approved and delivery attempted."
+                                                                val reviewed = withContext(Dispatchers.IO) { ZionAdminApi.reviewNotification(token, item.optString("id"), true) }
+                                                                val delivery = reviewed.optJSONObject("delivery") ?: JSONObject()
+                                                                val deliveryStatus = reviewed.optString("status")
+                                                                message = if (deliveryStatus == "NO_SUBSCRIBERS") {
+                                                                    "Approved, but there are no registered devices for this church yet."
+                                                                } else {
+                                                                    "Approved · Firebase accepted " + delivery.optInt("sent") + " devices; failed: " + delivery.optInt("failed") +
+                                                                        ". The notification opens " + item.optString("target_screen", "home") + "."
+                                                                }
                                                                 loadModule(module, selectedChurch)
                                                             } catch (error: Exception) { message = error.message ?: "Could not approve notification." }
                                                             finally { submitting = false }
@@ -1750,6 +1767,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             session = session,
             members = attendanceMembers,
             statuses = attendanceStatuses,
+            canSave = canManageAttendance,
             onStatusChange = { memberId, status -> attendanceStatuses = attendanceStatuses + (memberId to status) },
             onDismiss = { attendanceSession = null },
             onSave = {
@@ -2049,6 +2067,7 @@ private fun ZionAttendanceDialog(
     session: JSONObject,
     members: List<JSONObject>,
     statuses: Map<String, String>,
+    canSave: Boolean,
     onStatusChange: (String, String) -> Unit,
     onDismiss: () -> Unit,
     onSave: () -> Unit
@@ -2059,7 +2078,7 @@ private fun ZionAttendanceDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text("Mark attendance", fontWeight = FontWeight.Bold)
+                Text(if (statuses.values.any { it.isNotBlank() }) "Review / edit attendance" else "Mark attendance", fontWeight = FontWeight.Bold)
                 Text(session.optString("title") + " · " + session.optString("session_date"),
                     color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
             }
@@ -2067,8 +2086,11 @@ private fun ZionAttendanceDialog(
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Choose a status for each person. Only members with a selected status will be saved.",
-                    color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    if (canSave) "Previous marks are already loaded. Change any person's status and save; reopening this same event later will show the latest saved attendance."
+                    else "You have read-only access to this attendance session. Ask the Main Admin for attendance edit permission.",
+                    color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall
+                )
                 members.forEach { member ->
                     val id = member.optString("member_id")
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2099,9 +2121,50 @@ private fun ZionAttendanceDialog(
                 if (members.isEmpty()) Text("No active members are available for this attendance session.")
             }
         },
-        confirmButton = { Button(onClick = onSave, enabled = members.isNotEmpty() && statuses.values.any { it.isNotBlank() }) { Text("Save attendance") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        confirmButton = {
+            if (canSave) Button(
+                onClick = onSave,
+                enabled = members.isNotEmpty() && statuses.values.any { it.isNotBlank() }
+            ) { Text("Save attendance changes") }
+            else TextButton(onClick = onDismiss) { Text("Close") }
+        },
+        dismissButton = { if (canSave) TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+@Composable
+private fun ZionAdminChoiceField(
+    label: String,
+    value: String,
+    options: List<Pair<String, String>>,
+    onValueChange: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = options.firstOrNull { it.first == value }?.second
+        ?: value.ifBlank { "Choose " + label.lowercase() }
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(label, color = Color(0xFF344054), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        Box {
+            OutlinedButton(
+                onClick = { expanded = true },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(13.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF344054)),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 13.dp)
+            ) {
+                Text(selectedLabel, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+                Text("⌄", color = Color(0xFF667085))
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { (optionValue, optionLabel) ->
+                    DropdownMenuItem(
+                        text = { Text(optionLabel) },
+                        onClick = { onValueChange(optionValue); expanded = false }
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
