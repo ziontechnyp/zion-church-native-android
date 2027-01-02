@@ -654,8 +654,14 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
     }
 
     val visibleModules = ZION_ADMIN_MODULES.filter { module ->
-        if (module.mainOnly && role != "MAIN_ADMIN") false
-        else permissions.any { it.optString("module_key") == module.key && (it.optInt("can_view") == 1 || it.optInt("can_create") == 1 || it.optInt("can_edit") == 1) }
+        when {
+            module.mainOnly && role != "MAIN_ADMIN" -> false
+            role == "MAIN_ADMIN" -> true
+            else -> permissions.any {
+                it.optString("module_key") == module.key &&
+                    (it.optInt("can_view") == 1 || it.optInt("can_create") == 1 || it.optInt("can_edit") == 1)
+            }
+        }
     }
     val canCreate = selectedModule?.let { module ->
         role == "MAIN_ADMIN" || permissions.any { it.optString("module_key") == module.key && it.optInt("can_create") == 1 }
