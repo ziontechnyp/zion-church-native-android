@@ -135,15 +135,7 @@ class MainActivity : ComponentActivity() {
                 var prayerSubmitting by remember { mutableStateOf(false) }
 
                 BackHandler(enabled = true) {
-                    AnimatedContent(
-                targetState = activeTab,
-                transitionSpec = {
-                    (fadeIn(animationSpec = tween(240)) + slideInVertically(animationSpec = tween(240)) { it / 22 })
-                        .togetherWith(fadeOut(animationSpec = tween(170)) + slideOutVertically(animationSpec = tween(170)) { -it / 28 })
-                },
-                label = "zion-tab-transition"
-            ) { displayedTab ->
-                when (displayedTab) {
+                    when (activeTab) {
                         ZionTab.HOME -> handleHomeBackPress()
                         ZionTab.LIBRARY, ZionTab.BIBLE, ZionTab.EVENTS, ZionTab.MORE -> {
                             lastHomeBackPressAt = 0L
@@ -609,7 +601,15 @@ private fun ZionApp(
                     modifier = Modifier.weight(1f)
                 )
             }
-            when (activeTab) {
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = {
+                    (fadeIn(animationSpec = tween(240)) + slideInVertically(animationSpec = tween(240)) { it / 22 })
+                        .togetherWith(fadeOut(animationSpec = tween(170)) + slideOutVertically(animationSpec = tween(170)) { -it / 28 })
+                },
+                label = "zion-tab-transition"
+            ) { displayedTab ->
+                when (displayedTab) {
                 ZionTab.HOME -> HomeScreen(
                     selectedChurch, churches, loadingChurches, churchError,
                     notificationDestination, notice, onChurchSelected, onTabSelected, onLibraryTypeSelected
