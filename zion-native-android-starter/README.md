@@ -34,9 +34,11 @@ The Admin client uses the same protected server routes as the web Admin and resp
 - Events, songs, encouragement, daily verses, quizzes, groups and media
 - Prayer request review and status updates
 - Finance entries and event/general balance summaries
-- Push notification history and published-content notification actions
+- Notification history, general push composer (Church / All users / Others) and published-content notification actions
 - Access, transfer and notification approvals
+- Create Small Admin access from an existing member and edit church/module assignments
 - Small Admin account activation/deactivation
+- Admin and member session tokens stored with AndroidX EncryptedSharedPreferences; Android app data backup is disabled
 
 Server-side permission checks remain authoritative. Hiding a screen in Android is not treated as security.
 
