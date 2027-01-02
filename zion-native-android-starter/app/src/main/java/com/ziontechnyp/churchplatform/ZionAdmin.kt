@@ -186,6 +186,25 @@ internal object ZionAdminApi {
             JSONObject().put("member_id", memberId).put("password", password).put("assignments", assignments), token)
     }
 
+    fun adminPermissions(token: String, adminId: String): List<JSONObject> =
+        jsonObjects(call("/api/admins/" + enc(adminId) + "/permissions", token = token).optJSONArray("assignments"))
+
+    fun saveAdminPermissions(token: String, adminId: String, selections: Set<String>): JSONObject {
+        val assignments = JSONArray()
+        selections.forEach { selection ->
+            val parts = selection.split("|", limit = 2)
+            if (parts.size == 2) assignments.put(JSONObject()
+                .put("church_id", parts[0])
+                .put("module_key", parts[1])
+                .put("can_view", true)
+                .put("can_create", true)
+                .put("can_edit", true)
+                .put("can_delete", false))
+        }
+        return call("/api/admins/" + enc(adminId) + "/permissions", "PUT",
+            JSONObject().put("assignments", assignments), token)
+    }
+
     fun logout(token: String) {
         call("/api/logout", "POST", JSONObject(), token)
     }
@@ -365,6 +384,10 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
     var assignmentModules by remember { mutableStateOf(setOf("members")) }
     var assignmentBusy by remember { mutableStateOf(false) }
     var assignmentMessage by remember { mutableStateOf("") }
+    var showPermissionEditor by remember { mutableStateOf(false) }
+    var permissionAdminId by remember { mutableStateOf("") }
+    var permissionAdminName by remember { mutableStateOf("") }
+    var selectedPermissionPairs by remember { mutableStateOf(emptySet<String>()) }
 
     fun loadProfile(activeToken: String) {
         scope.launch {
@@ -831,6 +854,24 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                             }, enabled = !submitting) { Text("Mark attendance") }
                                         }
                                         if (module.key == "admins") {
+                                            OutlinedButton(onClick = {
+                                                scope.launch {
+                                                    submitting = true
+                                                    try {
+                                                        val grants = withContext(Dispatchers.IO) {
+                                                            ZionAdminApi.adminPermissions(token, item.optString("id"))
+                                                        }
+                                                        permissionAdminId = item.optString("id")
+                                                        permissionAdminName = item.optString("name")
+                                                        selectedPermissionPairs = grants.map {
+                                                            it.optString("church_id") + "|" + it.optString("module_key")
+                                                        }.toSet()
+                                                        showPermissionEditor = true
+                                                    } catch (error: Exception) {
+                                                        message = error.message ?: "Could not load Admin permissions."
+                                                    } finally { submitting = false }
+                                                }
+                                            }, enabled = !submitting) { Text("Permissions") }
                                             val currentlyActive = item.optInt("is_active") == 1
                                             OutlinedButton(onClick = {
                                                 scope.launch {
@@ -902,6 +943,31 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             }
         }
     }
+    if (showPermissionEditor) {
+        ZionAdminPermissionDialog(
+            adminName = permissionAdminName,
+            churches = churches,
+            selections = selectedPermissionPairs,
+            onSelectionsChange = { selectedPermissionPairs = it },
+            onDismiss = { showPermissionEditor = false },
+            onSave = {
+                scope.launch {
+                    submitting = true
+                    try {
+                        withContext(Dispatchers.IO) {
+                            ZionAdminApi.saveAdminPermissions(token, permissionAdminId, selectedPermissionPairs)
+                        }
+                        showPermissionEditor = false
+                        message = "Admin permissions updated."
+                        selectedModule?.let { loadModule(it, selectedChurch) }
+                    } catch (error: Exception) {
+                        message = error.message ?: "Admin permissions could not be saved."
+                    } finally { submitting = false }
+                }
+            },
+            busy = submitting
+        )
+    }
     if (showAdminAssignDialog) {
         ZionAdminAssignmentDialog(
             members = memberCandidates,
@@ -961,6 +1027,72 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             }
         )
     }
+}
+
+@Composable
+private fun ZionAdminPermissionDialog(
+    adminName: String,
+    churches: List<JSONObject>,
+    selections: Set<String>,
+    onSelectionsChange: (Set<String>) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+    busy: Boolean
+) {
+    val modules = listOf(
+        "members" to "Members",
+        "groups" to "Groups",
+        "attendance" to "Attendance",
+        "events" to "Events",
+        "songs" to "Songs",
+        "quotes" to "Encouragement",
+        "verses" to "Daily verses",
+        "quizzes" to "Quizzes",
+        "tests" to "Tests",
+        "finance" to "Finance",
+        "notifications" to "Notifications",
+        "media" to "Media",
+        "prayer_requests" to "Prayer requests",
+        "donations" to "Donations",
+        "reports" to "Reports",
+        "settings" to "Settings",
+        "dashboard" to "Dashboard"
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Permissions · " + adminName, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Select the modules this Small Admin can access. Each checked module receives view, create and edit permission for that church. Saving replaces this Admin's current assignments.",
+                    color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+                churches.forEach { church ->
+                    val churchId = church.optString("id")
+                    Text(church.optString("name"), fontWeight = FontWeight.Bold)
+                    modules.forEach { (moduleKey, label) ->
+                        val key = churchId + "|" + moduleKey
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = selections.contains(key),
+                                onCheckedChange = { checked ->
+                                    onSelectionsChange(if (checked) selections + key else selections - key)
+                                }
+                            )
+                            Text(label)
+                        }
+                    }
+                    HorizontalDivider()
+                }
+                Text("Delete permission is not granted by this editor.", color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            Button(onClick = onSave, enabled = !busy && selections.isNotEmpty()) {
+                Text(if (busy) "Saving…" else "Save permissions")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } }
+    )
 }
 
 @Composable
