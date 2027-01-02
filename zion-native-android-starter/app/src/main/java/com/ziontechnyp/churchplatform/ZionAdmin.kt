@@ -272,7 +272,8 @@ private fun af(key: String, label: String, required: Boolean = false, multiline:
 private val ZION_ADMIN_MODULES = listOf(
     ZionAdminModule("churches", "Churches", "Create and maintain church profiles.", listOf(
         af("name", "Church name", true), af("code", "Church code", true), af("email", "Email"),
-        af("phone", "Phone"), af("city", "City"), af("state", "State"), af("country", "Country", hint = "India")
+        af("phone", "Phone"), af("city", "City"), af("state", "State"), af("country", "Country", hint = "India"),
+        af("is_active", "Active (1 or 0)", hint = "1")
     ), mainOnly = true),
     ZionAdminModule("members", "Members", "Member profiles and membership status.", listOf(
         af("name", "Full name", true), af("member_code", "Member code"), af("email", "Email"),
@@ -525,6 +526,8 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                         value.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { amounts.put(it.toIntOrNull() ?: 0) }
                         if (module.key == "donations" && editingRecord == null) payload.put("suggested_amounts", amounts)
                         else payload.put("suggested_amounts_json", amounts.toString())
+                    } else if (key == "is_active" && module.key == "churches") {
+                        payload.put("is_active", value.trim() != "0")
                     } else if (key == "amount_minor") {
                         val minor = try {
                             BigDecimal(value.trim()).multiply(BigDecimal("100")).setScale(0, RoundingMode.HALF_UP).longValueExact()
