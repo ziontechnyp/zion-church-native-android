@@ -143,7 +143,7 @@ class MainActivity : ComponentActivity() {
                 },
                 label = "zion-tab-transition"
             ) { displayedTab ->
-            when (displayedTab) {
+                when (displayedTab) {
                         ZionTab.HOME -> handleHomeBackPress()
                         ZionTab.LIBRARY, ZionTab.BIBLE, ZionTab.EVENTS, ZionTab.MORE -> {
                             lastHomeBackPressAt = 0L
