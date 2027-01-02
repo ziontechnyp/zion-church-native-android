@@ -27,10 +27,16 @@ Keep both keystores and their passwords securely backed up. Losing an upload key
 
 Convert each keystore to Base64.
 
-Linux/macOS:
+Linux:
 ```bash
 base64 -w 0 zion-user-upload-key.jks > zion-user-upload-key.base64
 base64 -w 0 zion-admin-upload-key.jks > zion-admin-upload-key.base64
+```
+
+macOS (BSD `base64`):
+```bash
+base64 < zion-user-upload-key.jks | tr -d '\n' > zion-user-upload-key.base64
+base64 < zion-admin-upload-key.jks | tr -d '\n' > zion-admin-upload-key.base64
 ```
 
 Windows PowerShell:

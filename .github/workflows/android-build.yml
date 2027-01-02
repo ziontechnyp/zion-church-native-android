@@ -71,7 +71,17 @@ jobs:
           ! grep -REq 'ZionAdminScreen|ZionAdminApi|showAdminPanel|Administrator panel|onOpenAdmin' app/src/main/java
           ! grep -REq 'ZionApi|ZionMemberApi|ZionTab|FirebaseMessaging|ZionMessagingService' admin-app/src/main/java
           ! cmp -s app/src/main/res/drawable/ic_launcher_foreground.xml admin-app/src/main/res/drawable/ic_launcher_foreground.xml
-          echo "Verified separate app IDs, launchers, icons and User-only Firebase: User=$user_id; Admin=$admin_id"
+          grep -Fq 'zion-user-v*' ../.github/workflows/release-user.yml
+          grep -Fq ':app:bundleRelease' ../.github/workflows/release-user.yml
+          ! grep -Fq ':admin-app:bundleRelease' ../.github/workflows/release-user.yml
+          grep -Fq 'ZION_USER_KEYSTORE_BASE64' ../.github/workflows/release-user.yml
+          ! grep -Fq 'ZION_ADMIN_KEYSTORE_BASE64' ../.github/workflows/release-user.yml
+          grep -Fq 'zion-admin-v*' ../.github/workflows/release-admin.yml
+          grep -Fq ':admin-app:bundleRelease' ../.github/workflows/release-admin.yml
+          ! grep -Fq ':app:bundleRelease' ../.github/workflows/release-admin.yml
+          grep -Fq 'ZION_ADMIN_KEYSTORE_BASE64' ../.github/workflows/release-admin.yml
+          ! grep -Fq 'ZION_USER_KEYSTORE_BASE64' ../.github/workflows/release-admin.yml
+          echo "Verified distinct app IDs, launchers, icons, User-only Firebase, and independent release/signing pipelines."
       - name: Generate Gradle Wrapper
         working-directory: zion-native-android-starter
         run: gradle wrapper --gradle-version 8.11.1 --distribution-type bin
