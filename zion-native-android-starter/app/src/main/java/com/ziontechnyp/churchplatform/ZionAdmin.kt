@@ -338,7 +338,7 @@ private val ZION_ADMIN_MODULES = listOf(
     ZionAdminModule("admins", "Admin accounts", "View and activate or deactivate Small Admin accounts.", emptyList(), mainOnly = true, createAllowed = false),
     ZionAdminModule("donations", "Donation settings", "Configure UPI details for church or public donations.", listOf(
         af("upi_vpa", "UPI ID", true), af("payee_name", "Payee name", true),
-        af("donation_note", "Donation note"), af("suggested_amounts", "Suggested amounts (comma separated)", hint = "100,200,500"),
+        af("donation_note", "Donation note"), af("suggested_amounts_json", "Suggested amounts (comma separated)", hint = "100,200,500"),
         af("status", "Status", hint = "ACTIVE"), af("audience_scope", "Audience", hint = "CHURCH")
     ), mainOnly = true)
 )
@@ -494,6 +494,13 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             val existing = jsonValue(record, field.key)
             field.key to if (existing.isNotBlank()) existing else field.hint
         }.toMutableMap()
+        if (module.key == "donations" && record != null) {
+            val savedAmounts = record.optString("suggested_amounts_json", "")
+            defaults["suggested_amounts_json"] = runCatching {
+                val parsed = JSONArray(savedAmounts)
+                (0 until parsed.length()).map { parsed.optString(it) }.joinToString(",")
+            }.getOrDefault(savedAmounts)
+        }
         if (record != null && selectedChurch == "*" && record.optString("church_id").isNotBlank()) {
             selectedChurch = record.optString("church_id")
         }
@@ -513,10 +520,11 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             try {
                 val payload = JSONObject()
                 formValues.forEach { (key, value) ->
-                    if (key == "suggested_amounts") {
+                    if (key == "suggested_amounts_json") {
                         val amounts = JSONArray()
                         value.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { amounts.put(it.toIntOrNull() ?: 0) }
-                        payload.put("suggested_amounts", amounts)
+                        if (module.key == "donations" && editingRecord == null) payload.put("suggested_amounts", amounts)
+                        else payload.put("suggested_amounts_json", amounts.toString())
                     } else if (key == "amount_minor") {
                         val minor = try {
                             BigDecimal(value.trim()).multiply(BigDecimal("100")).setScale(0, RoundingMode.HALF_UP).longValueExact()
@@ -816,7 +824,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                         }
                         Spacer(Modifier.width(8.dp))
                         if (module.createAllowed && canCreate &&
-                            (selectedChurch != "*" || module.key == "donations" || module.key == "churches")) {
+                            (selectedChurch != "*" || module.key == "churches")) {
                             Button(onClick = { openEditor(module, null) }) { Text("＋ Add") }
                         } else if (module.createAllowed && canCreate && selectedChurch == "*") {
                             Text("Choose one church before adding a record.", color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
