@@ -303,7 +303,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                 val user = result.first.optJSONObject("user") ?: JSONObject()
                 userName = user.optString("name", "Administrator")
                 role = user.optString("role", "")
-                permissions = ZionAdminApiPermissions(result.first.optJSONArray("permissions"))
+                permissions = ZionAdminPermissions(result.first.optJSONArray("permissions"))
                 churches = result.second
                 selectedChurch = if (role == "MAIN_ADMIN") "*" else {
                     val assigned = permissions.firstOrNull()?.optString("church_id").orEmpty()
@@ -564,7 +564,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                     Text("ZION ADMIN", color = Color(0xFF3154A4), fontWeight = FontWeight.ExtraBold)
                     Text(userName + " · " + role.replace("_", " "), color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(onClick = signOut) { Text("Sign out") }
+                TextButton(onClick = { signOut() }) { Text("Sign out") }
                 TextButton(onClick = onExit) { Text("User app") }
             }
             if (selectedModule == null) {
