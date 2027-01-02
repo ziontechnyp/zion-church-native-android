@@ -883,7 +883,12 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                     label = "Transaction type",
                                     value = formValues[field.key].orEmpty().ifBlank { "INCOME" },
                                     options = listOf("INCOME" to "Income received", "EXPENSE" to "Expense paid"),
-                                    onValueChange = { formValues = formValues + (field.key to it) }
+                                    onValueChange = { nextType ->
+                                        val selectedEvent = financeEvents.firstOrNull { it.optString("id") == formValues["event_id"] }
+                                        val nextEventId = if (nextType == "EXPENSE" && selectedEvent != null &&
+                                            !selectedEvent.optBoolean("event_ended", false)) "" else formValues["event_id"].orEmpty()
+                                        formValues = formValues + (field.key to nextType) + ("event_id" to nextEventId)
+                                    }
                                 )
                                 module.key == "finance" && field.key == "category" -> {
                                     val categories = if (formValues["entry_type"] == "EXPENSE")
@@ -1431,6 +1436,11 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                         Text(item.optString("request_text", ""), color = Color(0xFF344054), style = MaterialTheme.typography.bodyMedium)
                                                         Text("For: " + item.optString("display_name", "Shared by Admin"), style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                                                        val contact = listOf(item.optString("requester_phone"), item.optString("requester_email"))
+                                                            .filter { it.isNotBlank() }.joinToString(" · ")
+                                                        if (contact.isNotBlank()) Text("Contact · " + contact, color = Color(0xFF475467), style = MaterialTheme.typography.bodySmall)
+                                                        val city = item.optString("requester_city")
+                                                        if (city.isNotBlank()) Text("City · " + city, color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
                                                         val metadata = listOf(item.optString("category"), item.optString("urgency"), if (item.optInt("is_private", 1) == 1) "PRIVATE" else "SHARED")
                                                             .filter { it.isNotBlank() }.joinToString(" · ")
                                                         Text(metadata, color = Color(0xFF7B61A8), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall)
