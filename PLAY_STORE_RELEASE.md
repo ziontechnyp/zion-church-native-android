@@ -46,7 +46,7 @@ The same upload key can be registered for each Play Console app, or you can late
 
 In GitHub Actions, run **Release Zion User Android App**. It builds only `:app:bundleRelease` and uploads the artifact `zion-user-play-store-aab`.
 
-Alternatively, push a release tag such as `zion-user-v1.0.0`.
+Alternatively, push a release tag such as `zion-user-v1.0.0`. A tag sets the app's `versionName` from the tag; manual workflow runs use an incrementing run-based version name.
 
 Upload that AAB only to the **Zion User** Play Console listing (`com.ziontechnyp.churchplatform`).
 
@@ -54,7 +54,7 @@ Upload that AAB only to the **Zion User** Play Console listing (`com.ziontechnyp
 
 In GitHub Actions, run **Release Zion Admin Android App**. It builds only `:admin-app:bundleRelease` and uploads the artifact `zion-admin-play-store-aab`.
 
-Alternatively, push a release tag such as `zion-admin-v1.0.0`.
+Alternatively, push a release tag such as `zion-admin-v1.0.0`. A tag sets the app's `versionName` from the tag; manual workflow runs use an incrementing run-based version name.
 
 Upload that AAB only to the **Zion Admin** Play Console listing (`com.ziontechnyp.churchadmin`).
 
