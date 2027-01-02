@@ -355,7 +355,7 @@ private data class ZionStudyMessage(
             val limits=state.second
             val daily=if(state.first)limits.optInt("member_daily_searches",25) else limits.optInt("guest_daily_searches",8)
             val dailyScope=if(state.first)"per signed-in account" else "per guest IP address"
-            limitNotice="Your limit: $daily searches per day $dailyScope. Shared Zion limit: ${limits.optInt("platform_monthly_searches",450)} searches per month and ${limits.optInt("platform_daily_ai_replies",3)} successful AI-generated replies per day across the entire platform. When that AI limit is used, source passages and citations remain available."
+            limitNotice="Your limit: $daily searches per day $dailyScope. Shared Zion limit: ${limits.optInt("platform_monthly_searches",450)} searches per month and ${limits.optInt("platform_daily_ai_replies",3)} successful AI-generated replies per day across the entire platform. Daily and monthly limits reset at midnight IST. When that AI limit is used, source passages and citations remain available."
         }catch(_:Exception){}
     }
 
