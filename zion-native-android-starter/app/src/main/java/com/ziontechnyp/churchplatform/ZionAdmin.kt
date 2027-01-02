@@ -727,7 +727,10 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                 assignmentMessage = ""
                                 try {
                                     memberCandidates = withContext(Dispatchers.IO) {
-                                        ZionAdminApi.moduleItems(token, "members", "*")
+                                        ZionAdminApi.moduleItems(token, "members", "*").filter {
+                                            it.optString("status", "ACTIVE").uppercase() == "ACTIVE" &&
+                                                it.optString("email").contains("@")
+                                        }
                                     }
                                     assignmentChurchId = churches.firstOrNull()?.optString("id").orEmpty()
                                     selectedCandidateId = ""
@@ -890,9 +893,14 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                         if (canEdit && module.key != "attendance" && module.key != "notifications" && module.key != "approvals" && module.key != "admins") {
                                             OutlinedButton(onClick = { openEditor(module, item) }) { Text("Edit") }
                                         }
+                                        val canNotifyThisContent = role == "MAIN_ADMIN" ||
+                                            (selectedChurch != "*" &&
+                                                permissions.any { it.optString("church_id") == selectedChurch && it.optString("module_key") == module.key && it.optInt("can_view") == 1 } &&
+                                                permissions.any { it.optString("church_id") == selectedChurch && it.optString("module_key") == "notifications" && it.optInt("can_create") == 1 })
+                                        val contentIsPublished = if (module.key == "groups") item.optInt("is_active") == 1
+                                            else item.optString("status").uppercase() in listOf("PUBLISHED", "ACTIVE")
                                         if (module.key in listOf("events", "songs", "quotes", "verses", "quizzes", "groups", "media") &&
-                                            item.optString("status").uppercase() in listOf("PUBLISHED", "ACTIVE") &&
-                                            (role == "MAIN_ADMIN" || selectedChurch != "*")) {
+                                            contentIsPublished && canNotifyThisContent) {
                                             OutlinedButton(onClick = {
                                                 scope.launch {
                                                     submitting = true
