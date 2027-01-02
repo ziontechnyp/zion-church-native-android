@@ -171,6 +171,21 @@ internal object ZionAdminApi {
     fun setAdminActive(token: String, id: String, active: Boolean): JSONObject =
         call("/api/admins/" + enc(id), "PATCH", JSONObject().put("is_active", active), token)
 
+    fun assignMemberAsAdmin(token: String, memberId: String, password: String, churchId: String, modules: Set<String>): JSONObject {
+        val assignments = JSONArray()
+        modules.forEach { module ->
+            assignments.put(JSONObject()
+                .put("church_id", churchId)
+                .put("module_key", module)
+                .put("can_view", true)
+                .put("can_create", true)
+                .put("can_edit", true)
+                .put("can_delete", false))
+        }
+        return call("/api/admins/from-member", "POST",
+            JSONObject().put("member_id", memberId).put("password", password).put("assignments", assignments), token)
+    }
+
     fun logout(token: String) {
         call("/api/logout", "POST", JSONObject(), token)
     }
@@ -342,6 +357,14 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
     var attendanceSession by remember { mutableStateOf<JSONObject?>(null) }
     var attendanceMembers by remember { mutableStateOf(emptyList<JSONObject>()) }
     var attendanceStatuses by remember { mutableStateOf(emptyMap<String, String>()) }
+    var showAdminAssignDialog by remember { mutableStateOf(false) }
+    var memberCandidates by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var selectedCandidateId by remember { mutableStateOf("") }
+    var assignmentChurchId by remember { mutableStateOf("") }
+    var assignmentPassword by remember { mutableStateOf("") }
+    var assignmentModules by remember { mutableStateOf(setOf("members")) }
+    var assignmentBusy by remember { mutableStateOf(false) }
+    var assignmentMessage by remember { mutableStateOf("") }
 
     fun loadProfile(activeToken: String) {
         scope.launch {
@@ -674,6 +697,26 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                     TextButton(onClick = { selectedModule = null; records = emptyList() }) { Text("← Sections") }
                     Text(module.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     TextButton(onClick = { loadModule(module, selectedChurch) }) { Text("Refresh") }
+                    if (module.key == "admins" && role == "MAIN_ADMIN") {
+                        Button(onClick = {
+                            scope.launch {
+                                assignmentBusy = true
+                                assignmentMessage = ""
+                                try {
+                                    memberCandidates = withContext(Dispatchers.IO) {
+                                        ZionAdminApi.moduleItems(token, "members", "*")
+                                    }
+                                    assignmentChurchId = churches.firstOrNull()?.optString("id").orEmpty()
+                                    selectedCandidateId = ""
+                                    assignmentPassword = ""
+                                    assignmentModules = setOf("members")
+                                    showAdminAssignDialog = true
+                                } catch (error: Exception) {
+                                    message = error.message ?: "Could not load the Members directory."
+                                } finally { assignmentBusy = false }
+                            }
+                        }, enabled = !assignmentBusy) { Text("＋ Assign member") }
+                    }
                 }
                 if (role == "MAIN_ADMIN" || churches.size > 1) {
                     Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -859,6 +902,41 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             }
         }
     }
+    if (showAdminAssignDialog) {
+        ZionAdminAssignmentDialog(
+            members = memberCandidates,
+            churches = churches,
+            selectedMemberId = selectedCandidateId,
+            onMemberChange = { selectedCandidateId = it },
+            selectedChurchId = assignmentChurchId,
+            onChurchChange = { assignmentChurchId = it },
+            password = assignmentPassword,
+            onPasswordChange = { assignmentPassword = it },
+            selectedModules = assignmentModules,
+            onModulesChange = { assignmentModules = it },
+            busy = assignmentBusy,
+            message = assignmentMessage,
+            onDismiss = { showAdminAssignDialog = false },
+            onSave = {
+                scope.launch {
+                    assignmentBusy = true
+                    assignmentMessage = ""
+                    try {
+                        withContext(Dispatchers.IO) {
+                            ZionAdminApi.assignMemberAsAdmin(token, selectedCandidateId, assignmentPassword,
+                                assignmentChurchId, assignmentModules)
+                        }
+                        showAdminAssignDialog = false
+                        assignmentPassword = ""
+                        message = "Small Admin access assigned to the selected member."
+                        selectedModule?.let { loadModule(it, selectedChurch) }
+                    } catch (error: Exception) {
+                        assignmentMessage = error.message ?: "Could not assign Admin access."
+                    } finally { assignmentBusy = false }
+                }
+            }
+        )
+    }
     attendanceSession?.let { session ->
         ZionAttendanceDialog(
             session = session,
@@ -883,6 +961,108 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             }
         )
     }
+}
+
+@Composable
+private fun ZionAdminAssignmentDialog(
+    members: List<JSONObject>,
+    churches: List<JSONObject>,
+    selectedMemberId: String,
+    onMemberChange: (String) -> Unit,
+    selectedChurchId: String,
+    onChurchChange: (String) -> Unit,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    selectedModules: Set<String>,
+    onModulesChange: (Set<String>) -> Unit,
+    busy: Boolean,
+    message: String,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit
+) {
+    val contextModules = listOf(
+        "members" to "Members",
+        "groups" to "Groups",
+        "attendance" to "Attendance",
+        "events" to "Events",
+        "songs" to "Songs",
+        "quotes" to "Encouragement",
+        "verses" to "Daily verses",
+        "quizzes" to "Quizzes",
+        "finance" to "Finance",
+        "notifications" to "Notifications",
+        "media" to "Media",
+        "prayer_requests" to "Prayer requests"
+    )
+    var memberPicker by remember { mutableStateOf(false) }
+    var churchPicker by remember { mutableStateOf(false) }
+    val selectedMember = members.firstOrNull { it.optString("id") == selectedMemberId }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Assign Small Admin access", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Select an existing active member. The member needs a valid email address. Permissions will be limited to the selected church.",
+                    color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+                Box {
+                    OutlinedButton(onClick = { memberPicker = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(selectedMember?.let { it.optString("name") + " · " + it.optString("email") } ?: "Choose member")
+                    }
+                    DropdownMenu(expanded = memberPicker, onDismissRequest = { memberPicker = false }) {
+                        members.forEach { member ->
+                            DropdownMenuItem(
+                                text = { Text(member.optString("name") + " · " + member.optString("email")) },
+                                onClick = { onMemberChange(member.optString("id")); memberPicker = false }
+                            )
+                        }
+                    }
+                }
+                Box {
+                    OutlinedButton(onClick = { churchPicker = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(churches.firstOrNull { it.optString("id") == selectedChurchId }?.optString("name") ?: "Choose church")
+                    }
+                    DropdownMenu(expanded = churchPicker, onDismissRequest = { churchPicker = false }) {
+                        churches.forEach { church ->
+                            DropdownMenuItem(text = { Text(church.optString("name")) }, onClick = {
+                                onChurchChange(church.optString("id"))
+                                churchPicker = false
+                            })
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = onPasswordChange,
+                    label = { Text("Temporary sign-in password (12+ characters)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation()
+                )
+                Text("Grant access to these sections", fontWeight = FontWeight.SemiBold)
+                contextModules.forEach { (key, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = selectedModules.contains(key),
+                            onCheckedChange = { checked ->
+                                onModulesChange(if (checked) selectedModules + key else selectedModules - key)
+                            }
+                        )
+                        Text(label)
+                    }
+                }
+                if (message.isNotBlank()) Text(message, color = Color(0xFFB45309))
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onSave,
+                enabled = !busy && selectedMemberId.isNotBlank() && selectedChurchId.isNotBlank() &&
+                    password.length >= 12 && selectedModules.isNotEmpty()
+            ) { Text(if (busy) "Saving…" else "Assign access") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } }
+    )
 }
 
 @Composable
