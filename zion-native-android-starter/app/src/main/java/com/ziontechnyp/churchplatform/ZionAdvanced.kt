@@ -113,6 +113,7 @@ internal object ZionMemberApi {
 
     fun studyChat(question:String,token:String=""):JSONObject =
         call("/api/app/study/chat","POST",JSONObject().put("question",question),token)
+    fun studyLimits():JSONObject = call("/api/public/study/limits")
 
     fun studyResources(token:String):JSONObject =
         call("/api/app/study/resources", token=token)
@@ -373,72 +374,32 @@ private data class ZionStudyMessage(
     val sessionToken=remember{ZionMemberApi.token(context)}
     var draft by remember{mutableStateOf("")}
     var busy by remember{mutableStateOf(false)}
-    var uploading by remember{mutableStateOf(false)}
-    var canPublishShared by remember{mutableStateOf(false)}
-    var shareWithAll by remember{mutableStateOf(false)}
     var status by remember{mutableStateOf("")}
+    var limitNotice by remember{mutableStateOf("Members: 25 searches per day. Guests: 8 per day. Shared platform allowance: 450 searches per month and 3 AI-generated replies per day.")}
     var messages by remember{
         mutableStateOf(listOf(ZionStudyMessage(false,
-            "Peace be with you. Ask a Bible question, or attach a PDF Bible, study book, commentary or resource. I will search the material available to your account and show the sources used.")))
+            "Peace be with you. Ask a Bible question. I will search the Telugu Bible and study resources published by Zion Main Admin, then show the sources used.")))
     }
-    LaunchedEffect(sessionToken){
-        if(sessionToken.isNotBlank()){
-            runCatching{
-                withContext(Dispatchers.IO){
-                    ZionMemberApi.studyResources(sessionToken).optBoolean("can_publish_shared")
-                }
-            }.onSuccess{canPublishShared=it}
-        }
-    }
-
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
-        if(uri!=null){
-            scope.launch{
-                uploading=true;status="Reading your PDF…"
-                try{
-                    val result=withContext(Dispatchers.IO){
-                        val name=context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{cursor->
-                            if(cursor.moveToFirst())cursor.getString(0) else null
-                        }?: "study-resource.pdf"
-                        val bytes=context.contentResolver.openInputStream(uri)?.use{it.readBytes()}
-                            ?:throw IOException("Could not open this PDF.")
-                        if(bytes.size>4*1024*1024)throw IOException("Choose a text-searchable PDF smaller than 4 MiB.")
-                        val cleanName=name.substringAfterLast('/').take(120)
-                        ZionMemberApi.uploadStudyPdf(sessionToken,cleanName,cleanName.removeSuffix(".pdf").removeSuffix(".PDF"),"Unknown",bytes,shareWithAll)
-                    }
-                    val resource=result.optJSONObject("resource")
-                    status="Added: "+resource?.optString("title", "PDF resource")+". "+(if(shareWithAll)"It is now searchable by all Zion users." else "It is searchable only in your private study chat.")
-                    messages=messages+ZionStudyMessage(false,if(shareWithAll)"Your PDF has been added to the shared Zion study library. All users can now ask questions about it." else "Your PDF has been indexed privately for your account. Ask a question about it whenever you are ready.")
-                }catch(error:Exception){status=error.message?: "PDF upload failed."}
-                finally{uploading=false}
+    LaunchedEffect(Unit){
+        try{
+            val state=withContext(Dispatchers.IO){
+                val signedIn=if(sessionToken.isBlank())false else runCatching{ZionMemberApi.profile(sessionToken)!=null}.getOrDefault(false)
+                val limits=ZionMemberApi.studyLimits().optJSONObject("limits")?:JSONObject()
+                Pair(signedIn,limits)
             }
-        }
+            val limits=state.second
+            val daily=if(state.first)limits.optInt("member_daily_searches",25) else limits.optInt("guest_daily_searches",8)
+            limitNotice="Your limit: $daily questions per day. Shared Zion limit: ${limits.optInt("platform_monthly_searches",450)} searches per month and ${limits.optInt("platform_daily_ai_replies",3)} AI-generated replies per day across all users. When AI replies are used up, source passages and citations remain available."
+        }catch(_:Exception){}
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp, vertical=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text("Bible Study Chat",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-        Text("Ask questions across Scripture and your study PDFs. Answers show their sources.",
+        Text("Ask questions about Scripture and the books Main Admin has added to the shared library.",
             color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-            OutlinedButton(onClick={if(sessionToken.isBlank())status="Sign in to your Zion account before attaching a private PDF." else picker.launch(arrayOf("application/pdf"))},
-                enabled=!uploading&&!busy){
-                Text(if(uploading)"Indexing PDF…" else "＋ Attach PDF")
-            }
-            Text("Searchable PDF · up to 4 MiB",color=Color(0xFF64748B),style=MaterialTheme.typography.labelSmall)
+        Card(colors=CardDefaults.cardColors(containerColor=Color(0xFFEAF1FF))){
+            Text(limitNotice,Modifier.padding(12.dp),color=Color(0xFF294DAA),style=MaterialTheme.typography.bodySmall)
         }
-        if(canPublishShared){
-            Row(verticalAlignment=Alignment.CenterVertically){
-                Checkbox(checked=shareWithAll,onCheckedChange={shareWithAll=it},enabled=!uploading)
-                Column {
-                    Text("Share this PDF with all Zion users",fontWeight=FontWeight.SemiBold)
-                    Text("Leave unchecked to keep it in your private library.",style=MaterialTheme.typography.bodySmall,color=Color(0xFF64748B))
-                }
-            }
-        }
-        if(sessionToken.isBlank())Text("You can ask about shared resources without signing in. Sign in to upload private PDFs.",
-            color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
-        Text("Free indexing supports PDFs with selectable text. Scanned-image PDFs are not OCR-processed.",
-            color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
         LazyColumn(Modifier.weight(1f,fill=true),verticalArrangement=Arrangement.spacedBy(10.dp)){
             items(messages){message->
                 Card(
@@ -477,7 +438,7 @@ private data class ZionStudyMessage(
                 if(question.length>=3){
                     draft=""
                     messages=messages+ZionStudyMessage(true,question)
-                    busy=true;status="Searching the Bible and your resources…"
+                    busy=true;status="Searching the shared Bible and study library…"
                     scope.launch{
                         try{
                             val result=withContext(Dispatchers.IO){ZionMemberApi.studyChat(question,sessionToken)}
@@ -498,8 +459,8 @@ private data class ZionStudyMessage(
                             }
                             messages=messages+ZionStudyMessage(false,result.optString("answer","I couldn't prepare an answer."),citations,excerpts)
                             status=when(result.optString("mode")){
-                                "PASSAGE_ONLY"->"Source-search mode · AI generation is at its free daily limit."
-                                "GENERAL_REFLECTION"->"No matching source found. The suggestion is a general study prompt, not a sourced answer."
+                                "PASSAGE_ONLY"->"AI reply allowance is used for today. Search results and citations are still shown."
+                                "GENERAL_REFLECTION"->"No matching published source was found. This is a general study prompt, not a sourced answer."
                                 else->"Answer grounded in the sources listed above."
                             }
                         }catch(error:Exception){messages=messages+ZionStudyMessage(false,"I couldn't complete the search: "+(error.message?:"Network error"))}
@@ -508,7 +469,7 @@ private data class ZionStudyMessage(
                 }
             },enabled=!busy&&draft.trim().length>=3){Text(if(busy)"…" else "Send")}
         }
-        Text("Free usage is limited to protect the service from unexpected charges. Scripture interpretation can differ between Christian traditions; check the cited context.",
+        Text("Only Main Admin can add Bible translations, books and PDFs. Members can use this chat but cannot upload or change its library.",
             color=Color(0xFF64748B),style=MaterialTheme.typography.labelSmall)
     }
 }
