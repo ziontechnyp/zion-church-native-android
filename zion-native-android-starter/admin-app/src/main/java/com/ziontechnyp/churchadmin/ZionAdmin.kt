@@ -511,7 +511,14 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                 financeTotals = null
                 financeEvents = emptyList()
                 attendanceEvents = emptyList()
-                message = error.message ?: "Could not load this section."
+                val reason = error.message ?: "Could not load this section."
+                message = when {
+                    module.key == "members" && reason.contains("Access denied", ignoreCase = true) ->
+                        "Your Small Admin account needs Members · View permission from the Main Admin before the member directory can load."
+                    module.key == "attendance" && reason.contains("Access denied", ignoreCase = true) ->
+                        "Your Small Admin account needs Attendance · View, Create or Edit permission for this church."
+                    else -> reason
+                }
             } finally {
                 loading = false
             }
@@ -1362,9 +1369,9 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                                 else -> item.optString("status").uppercase().ifBlank { module.title.uppercase() }
                                             }
                                             val statusColor = when (status) {
-                                                "PUBLISHED", "ACTIVE", "APPROVED", "PRESENT" -> Color(0xFF16856E)
-                                                "PENDING", "DRAFT", "REVIEWED" -> Color(0xFFB7791F)
-                                                "REJECTED", "INACTIVE", "SUSPENDED" -> Color(0xFFB54708)
+                                                "PUBLISHED", "ACTIVE", "APPROVED", "PRESENT", "MARKED", "INCOME" -> Color(0xFF16856E)
+                                                "PENDING", "DRAFT", "REVIEWED", "NOT MARKED" -> Color(0xFFB7791F)
+                                                "REJECTED", "INACTIVE", "SUSPENDED", "EXPENSE" -> Color(0xFFB54708)
                                                 else -> Color(0xFF475467)
                                             }
                                             Surface(color = statusColor.copy(alpha = 0.10f), shape = RoundedCornerShape(30.dp)) {
