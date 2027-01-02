@@ -114,7 +114,10 @@ internal object ZionMemberApi {
     fun studyChat(question:String,token:String=""):JSONObject =
         call("/api/app/study/chat","POST",JSONObject().put("question",question),token)
 
-    fun uploadStudyPdf(token:String,filename:String,title:String,language:String,bytes:ByteArray):JSONObject {
+    fun studyResources(token:String):JSONObject =
+        call("/api/app/study/resources", token=token)
+
+    fun uploadStudyPdf(token:String,filename:String,title:String,language:String,bytes:ByteArray,shareWithAll:Boolean=false):JSONObject {
         val boundary="ZionStudy"+java.util.UUID.randomUUID().toString().replace("-","")
         val connection=(URL(API_BASE+"/api/app/study/resources").openConnection() as HttpURLConnection).apply {
             requestMethod="POST";connectTimeout=30000;readTimeout=150000;doOutput=true
@@ -128,6 +131,7 @@ internal object ZionMemberApi {
         }
         field("title",title)
         field("language",language)
+        field("scope",if(shareWithAll)"SHARED" else "PERSONAL")
         body.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\""+filename.replace("\"","")+"\"\r\nContent-Type: application/pdf\r\n\r\n").toByteArray(Charsets.UTF_8))
         body.write(bytes)
         body.write(("\r\n--"+boundary+"--\r\n").toByteArray(Charsets.UTF_8))
@@ -370,11 +374,23 @@ private data class ZionStudyMessage(
     var draft by remember{mutableStateOf("")}
     var busy by remember{mutableStateOf(false)}
     var uploading by remember{mutableStateOf(false)}
+    var canPublishShared by remember{mutableStateOf(false)}
+    var shareWithAll by remember{mutableStateOf(false)}
     var status by remember{mutableStateOf("")}
     var messages by remember{
         mutableStateOf(listOf(ZionStudyMessage(false,
             "Peace be with you. Ask a Bible question, or attach a PDF Bible, study book, commentary or resource. I will search the material available to your account and show the sources used.")))
     }
+    LaunchedEffect(sessionToken){
+        if(sessionToken.isNotBlank()){
+            runCatching{
+                withContext(Dispatchers.IO){
+                    ZionMemberApi.studyResources(sessionToken).optBoolean("can_publish_shared")
+                }
+            }.onSuccess{canPublishShared=it}
+        }
+    }
+
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null){
             scope.launch{
@@ -388,11 +404,11 @@ private data class ZionStudyMessage(
                             ?:throw IOException("Could not open this PDF.")
                         if(bytes.size>8*1024*1024)throw IOException("Choose a PDF smaller than 8 MiB.")
                         val cleanName=name.substringAfterLast('/').take(120)
-                        ZionMemberApi.uploadStudyPdf(sessionToken,cleanName,cleanName.removeSuffix(".pdf").removeSuffix(".PDF"),"Unknown",bytes)
+                        ZionMemberApi.uploadStudyPdf(sessionToken,cleanName,cleanName.removeSuffix(".pdf").removeSuffix(".PDF"),"Unknown",bytes,shareWithAll)
                     }
                     val resource=result.optJSONObject("resource")
-                    status="Added: "+resource?.optString("title", "PDF resource")+". It is now searchable in your private study chat."
-                    messages=messages+ZionStudyMessage(false,"Your PDF has been indexed for your account. Ask a question about it whenever you are ready.")
+                    status="Added: "+resource?.optString("title", "PDF resource")+". "+(if(shareWithAll)"It is now searchable by all Zion users." else "It is searchable only in your private study chat.")
+                    messages=messages+ZionStudyMessage(false,if(shareWithAll)"Your PDF has been added to the shared Zion study library. All users can now ask questions about it." else "Your PDF has been indexed privately for your account. Ask a question about it whenever you are ready.")
                 }catch(error:Exception){status=error.message?: "PDF upload failed."}
                 finally{uploading=false}
             }
@@ -409,6 +425,15 @@ private data class ZionStudyMessage(
                 Text(if(uploading)"Indexing PDF…" else "＋ Attach PDF")
             }
             Text("PDF · up to 8 MiB",color=Color(0xFF64748B),style=MaterialTheme.typography.labelSmall)
+        }
+        if(canPublishShared){
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Checkbox(checked=shareWithAll,onCheckedChange={shareWithAll=it},enabled=!uploading)
+                Column {
+                    Text("Share this PDF with all Zion users",fontWeight=FontWeight.SemiBold)
+                    Text("Leave unchecked to keep it in your private library.",style=MaterialTheme.typography.bodySmall,color=Color(0xFF64748B))
+                }
+            }
         }
         if(sessionToken.isBlank())Text("You can ask about shared resources without signing in. Sign in to upload private PDFs.",
             color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
