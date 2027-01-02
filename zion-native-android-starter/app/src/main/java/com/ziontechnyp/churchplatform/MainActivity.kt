@@ -176,6 +176,7 @@ class MainActivity : ComponentActivity() {
                         "quizzes" -> activeTab = ZionTab.QUIZZES
                         "audiobooks" -> { libraryType = "audiobooks"; activeTab = ZionTab.LIBRARY }
                         "videos" -> { libraryType = "videos"; activeTab = ZionTab.LIBRARY }
+                        "groups" -> { libraryType = "groups"; activeTab = ZionTab.LIBRARY }
                         "home", null -> activeTab = ZionTab.HOME
                     }
                     pendingNotificationTab = null
