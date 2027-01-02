@@ -51,7 +51,7 @@ The workflow builds both app modules independently. Debug APKs are for testing o
 
 ## Production release
 
-See `PLAY_STORE_RELEASE.md` for upload-keystore creation, protected GitHub Actions secrets and the signed AAB workflow. The workflow produces two separate artifacts: `zion-user-play-store-aab` and `zion-admin-play-store-aab`. It does not publish either app to Google Play.
+See `PLAY_STORE_RELEASE.md` for the two independent Play Store release workflows. **Release Zion User Android App** builds only the User AAB; **Release Zion Admin Android App** builds only the Admin AAB. Their artifacts are `zion-user-play-store-aab` and `zion-admin-play-store-aab`. Each AAB is uploaded to its own Play Console app listing. The workflows do not automatically publish either app.
 
 Before Play submission, test each app on physical devices, configure signing and separate Play Console listings, verify the User app's notifications, payment handoff and media providers, complete privacy/data-safety declarations, and replace all publisher/contact placeholders.
 
