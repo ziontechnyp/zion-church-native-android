@@ -304,6 +304,25 @@ internal object ZionAdminApi {
         } finally { connection.disconnect() }
     }
 
+    private fun downloadTeluguOldVersion1929(token: String): ByteArray {
+        val connection = (URL(ZION_ADMIN_API + "/api/admin/bible/telugu-old-version-1929/source").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 30000
+            readTimeout = 120000
+            setRequestProperty("Accept", "application/zip")
+            setRequestProperty("Authorization", "Bearer " + token)
+        }
+        try {
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val error = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                throw IOException(runCatching { JSONObject(error).optString("error") }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: "Could not download Telugu Old Version 1929 source (HTTP " + status + ").")
+            }
+            return connection.inputStream.use { it.readBytes() }
+        } finally { connection.disconnect() }
+    }
+
     private data class TeluguVerseImport(val chapter: Int, val verse: Int, val text: String)
     private data class TeluguBookImport(
         val code: String, val name: String, val order: Int, val chapters: Int,
@@ -432,6 +451,60 @@ internal object ZionAdminApi {
         onProgress("Published the complete Telugu IRV Bible: " + published.optInt("books") + " books and " + published.optInt("verses") + " verses.")
         return published
     }
+    fun installTeluguOldVersion1929(token: String, onProgress: (String) -> Unit): JSONObject {
+        onProgress("Downloading the Telugu Old Version 1929 source and MIT licence…")
+        val zipBytes = downloadTeluguOldVersion1929(token)
+        onProgress("Reading and validating all 66 Telugu Old Version books…")
+        val books = parseTeluguUsfmArchive(zipBytes)
+        val totalVerses = books.sumOf { it.verses.size }
+        if (books.size != 66 || books.map { it.code }.toSet().size != 66 || totalVerses < 20000) {
+            val missing = teluguBookCodes.filterNot { code -> books.any { it.code == code } }
+            throw IOException("Telugu Old Version 1929 must contain all 66 books and at least 20,000 verses. Found " +
+                books.size + " books and " + totalVerses + " verses. Missing: " + missing.joinToString(", ") + ". Nothing was published.")
+        }
+        val translation = call("/api/admin/bible/translations", "POST",
+            JSONObject()
+                .put("code", "TBO1929")
+                .put("name", "తెలుగు బైబిల్ — పాత వెర్షన్ (1929)")
+                .put("language", "Telugu")
+                .put("license_name", "MIT License")
+                .put("license_url", "https://github.com/tfbf/Bible-Telugu-1929/blob/8d9f7541dc01046939cd75fe02da256d8a022b88/LICENSE")
+                .put("copyright_notice", "Telugu Bible 1929 Edition. Source repository: The Free Bible Foundation, https://github.com/tfbf/Bible-Telugu-1929 (commit 8d9f7541dc01046939cd75fe02da256d8a022b88). Repository files are distributed under the MIT License; retain the copyright notice: Copyright (c) 2019 The Free Bible Foundation. This is the Telugu Old Version (1929), not a literal Telugu translation of the English King James Version.")
+                .put("offline_download_allowed", true), token)
+        val translationId = translation.optString("translation_id")
+        if (translationId.isBlank()) throw IOException("Could not create the Telugu Old Version 1929 translation.")
+        val booksPayload = JSONArray()
+        books.forEach { book ->
+            booksPayload.put(JSONObject().put("book_order", book.order).put("name", book.name)
+                .put("abbreviation", book.code).put("chapter_count", book.chapters))
+        }
+        val savedBooks = call("/api/admin/bible/books", "POST",
+            JSONObject().put("translation_id", translationId).put("books", booksPayload), token).optJSONArray("books")
+            ?: throw IOException("Could not create the Telugu Old Version 1929 book list.")
+        val bookIds = mutableMapOf<Int, String>()
+        for (index in 0 until savedBooks.length()) {
+            val item = savedBooks.optJSONObject(index) ?: continue
+            bookIds[item.optInt("book_order")] = item.optString("book_id")
+        }
+        var uploaded = 0
+        books.forEach { book ->
+            val bookId = bookIds[book.order] ?: throw IOException("Missing database ID for " + book.name)
+            book.verses.chunked(500).forEach { batch ->
+                val verseArray = JSONArray()
+                batch.forEach { verse ->
+                    verseArray.put(JSONObject().put("chapter_number", verse.chapter).put("verse_number", verse.verse).put("verse_text", verse.text))
+                }
+                call("/api/admin/bible/verses/import", "POST",
+                    JSONObject().put("translation_id", translationId).put("book_id", bookId).put("verses", verseArray), token)
+                uploaded += batch.size
+                onProgress("Importing Telugu Old Version 1929: " + uploaded + " / " + totalVerses + " verses…")
+            }
+        }
+        val published = call("/api/admin/bible/translations/" + enc(translationId) + "/publish", "POST", JSONObject(), token)
+        onProgress("Published Telugu Old Version 1929: " + published.optInt("books") + " books and " + published.optInt("verses") + " verses.")
+        return published
+    }
+
     fun logout(token: String) {
         call("/api/logout", "POST", JSONObject(), token)
     }
@@ -2136,6 +2209,34 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(if (studyLibraryBusy) "Import running…" else "Install default Telugu IRV Bible") }
                     Text("Indian Revised Version Telugu 2019 · CC BY-SA 4.0 · Full Bible. The source copyright and licence attribution are stored with the translation.",
+                        color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        onClick = {
+                            if (!studyLibraryBusy) {
+                                studyLibraryBusy = true
+                                studyLibraryMessage = "Starting Telugu Old Version 1929 import…"
+                                scope.launch {
+                                    try {
+                                        val published = withContext(Dispatchers.IO) {
+                                            ZionAdminApi.installTeluguOldVersion1929(token) { progress ->
+                                                scope.launch { studyLibraryMessage = progress }
+                                            }
+                                        }
+                                        studyLibraryMessage = "Telugu Old Version 1929 installed: " + published.optInt("books") +
+                                            " books · " + published.optInt("verses") + " verses."
+                                    } catch (error: Exception) {
+                                        studyLibraryMessage = error.message ?: "Telugu Old Version import failed."
+                                    } finally {
+                                        studyLibraryBusy = false
+                                        loadStudyResources()
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !studyLibraryBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (studyLibraryBusy) "Import running…" else "Install Telugu Old Version (1929)") }
+                    Text("Full Telugu Bible · MIT licence (The Free Bible Foundation). This is the Telugu Old Version 1929, not a literal Telugu translation of the English KJV.",
                         color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
                     Divider()
                     Text("Add a study PDF", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
