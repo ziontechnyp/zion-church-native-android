@@ -35,6 +35,12 @@ jobs:
           echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
           echo "ANDROID_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            version_name="${GITHUB_REF_NAME#zion-admin-v}"
+          else
+            version_name="1.0.$GITHUB_RUN_NUMBER"
+          fi
+          echo "ANDROID_VERSION_NAME=$version_name" >> "$GITHUB_ENV"
       - name: Checkout
         uses: actions/checkout@v4
       - name: Setup JDK 17
@@ -57,7 +63,7 @@ jobs:
       - name: Generate Gradle Wrapper
         working-directory: zion-native-android-starter
         run: gradle wrapper --gradle-version 8.11.1 --distribution-type bin
-      - name: Build only Zion Admin App Bundle
+      - name: Build only Zion Admin App Bundle for its own Play listing
         working-directory: zion-native-android-starter
         run: |
           chmod +x ./gradlew
