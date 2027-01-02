@@ -104,7 +104,9 @@ internal object ZionApi {
     }
 
     fun fetchContent(type: String, churchId: String, query: String = ""): List<ZionContentItem> {
-        val params = "?type=${encode(type)}&church_id=${encode(churchId)}&limit=100&q=${encode(query)}"
+        val audience = if (churchId.isBlank()) "OTHERS" else "CHURCH"
+        val churchParameter = if (churchId.isBlank()) "" else "&church_id=${encode(churchId)}"
+        val params = "?type=${encode(type)}&audience=$audience$churchParameter&limit=100&q=${encode(query)}"
         val response = request("/api/public/content$params", "GET")
         val array = response.optJSONArray("items") ?: return emptyList()
         return buildList {
@@ -198,7 +200,12 @@ internal object ZionApi {
 
     fun registerPushToken(token: String, churchId: String) {
         if (token.length < 40) throw IOException("Firebase returned an invalid registration token.")
-        val body = JSONObject().put("platform", "android").put("token", token).put("church_id", churchId)
+        val audience = if (churchId.isBlank()) "OTHERS" else "CHURCH"
+        val body = JSONObject()
+            .put("platform", "android")
+            .put("token", token)
+            .put("audience_scope", audience)
+        if (churchId.isNotBlank()) body.put("church_id", churchId)
         request("/api/push/register", "POST", body)
     }
 
@@ -465,11 +472,17 @@ class ZionMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         val preferences = getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-        val churchId = preferences.getString(KEY_CHURCH_ID, null)
-        if (!churchId.isNullOrBlank() && canReceiveNotifications()) {
+        val churchId = preferences.getString(KEY_CHURCH_ID, "").orEmpty()
+        // No saved church means this device belongs to the Others audience.
+        if (canReceiveNotifications()) {
             Thread {
                 runCatching { ZionApi.registerPushToken(token, churchId) }
-                    .onSuccess { preferences.edit().putString(KEY_FCM_TOKEN, token).apply() }
+                    .onSuccess {
+                        preferences.edit()
+                            .putString(KEY_FCM_TOKEN, token)
+                            .putString(KEY_CHURCH_ID, churchId)
+                            .apply()
+                    }
             }.start()
         }
     }
