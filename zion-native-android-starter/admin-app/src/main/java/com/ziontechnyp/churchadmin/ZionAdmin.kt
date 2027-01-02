@@ -898,14 +898,21 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                     )
                                 }
                                 module.key == "finance" && field.key == "event_id" -> {
+                                    val eligibleEvents = if (formValues["entry_type"] == "EXPENSE") {
+                                        financeEvents.filter { it.optBoolean("event_ended", false) }
+                                    } else financeEvents
                                     ZionAdminChoiceField(
                                         label = "Link to event (optional)",
                                         value = formValues[field.key].orEmpty(),
-                                        options = listOf("" to "General / not linked to an event") + financeEvents.map { event ->
+                                        options = listOf("" to "General / not linked to an event") + eligibleEvents.map { event ->
                                             event.optString("id") to (event.optString("title") + " · " + event.optString("start_at").take(10))
                                         },
                                         onValueChange = { formValues = formValues + (field.key to it) }
                                     )
+                                    if (formValues["entry_type"] == "EXPENSE" && eligibleEvents.isEmpty()) {
+                                        Text("Event expenses can be linked only after an event has ended. You can still record a general expense.",
+                                            color = Color(0xFFB7791F), style = MaterialTheme.typography.bodySmall)
+                                    }
                                 }
                                 module.key == "prayer_requests" && field.key == "category" -> ZionAdminChoiceField(
                                     label = "Prayer category",
@@ -1294,7 +1301,11 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                             border = BorderStroke(1.dp, Color(0xFFE7EBF3))
                         ) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Financial snapshot", fontWeight = FontWeight.Bold, color = Color(0xFF182230))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Financial overview", fontWeight = FontWeight.Bold, color = Color(0xFF182230), modifier = Modifier.weight(1f))
+                                    Text(financeTotals!!.optInt("entry_count").toString() + " entries",
+                                        color = Color(0xFF667085), style = MaterialTheme.typography.labelSmall)
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Column(Modifier.weight(1f)) {
                                         Text("Received", color = Color(0xFF667085), style = MaterialTheme.typography.labelSmall)
@@ -1396,6 +1407,8 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                                 if (contact.isNotBlank()) Text(contact, color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
                                                 val locality = listOf(item.optString("city"), item.optString("address")).filter { it.isNotBlank() }.joinToString(" · ")
                                                 if (locality.isNotBlank()) Text(locality, color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                                                val memberChurch = churches.firstOrNull { it.optString("id") == item.optString("church_id") }?.optString("name").orEmpty()
+                                                if (memberChurch.isNotBlank()) Text(memberChurch, color = Color(0xFF667085), style = MaterialTheme.typography.labelSmall)
                                             }
                                             "finance" -> {
                                                 val income = item.optString("entry_type").equals("INCOME", true)
@@ -1445,6 +1458,23 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                                     Text("Accepted by Firebase · " + item.optInt("sent_count") + " sent, " + item.optInt("failed_count") + " failed",
                                                         color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
                                                 }
+                                            }
+                                            "approvals" -> if (item.optString("approval_type") == "NOTIFICATION") {
+                                                val contentTitle = item.optString("target_item_title")
+                                                if (contentTitle.isNotBlank()) {
+                                                    Surface(color = Color(0xFFEAF0FF), shape = RoundedCornerShape(12.dp)) {
+                                                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                            Text("SMALL ADMIN CONTENT REQUEST", color = Color(0xFF3155B7), fontWeight = FontWeight.Bold,
+                                                                style = MaterialTheme.typography.labelSmall)
+                                                            Text(contentTitle, color = Color(0xFF182B5B), fontWeight = FontWeight.SemiBold)
+                                                            Text("Send to · " + item.optString("church_name", "Assigned church") + " · Opens in " +
+                                                                item.optString("target_screen", "home").replace("_", " "),
+                                                                color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                                                        }
+                                                    }
+                                                }
+                                                if (item.optString("message").isNotBlank()) Text(item.optString("message"),
+                                                    color = Color(0xFF475467), style = MaterialTheme.typography.bodySmall)
                                             }
                                             "attendance" -> {
                                                 val marked = item.optInt("marked_count")
