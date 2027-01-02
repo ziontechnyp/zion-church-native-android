@@ -1,6 +1,4 @@
-name: Build Zion Church Android APK
-# Re-run CI after fixing media URL nullability in the native player.
-# Also validates member accounts, offline Bible, UPI and embedded media features.
+name: Build Zion User and Admin Android APKs
 
 on:
   pull_request:
@@ -51,16 +49,24 @@ jobs:
         working-directory: zion-native-android-starter
         run: gradle wrapper --gradle-version 8.11.1 --distribution-type bin
 
-      - name: Build APK
+      - name: Build both independent apps
         working-directory: zion-native-android-starter
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew :app:assembleDebug :admin-app:assembleDebug --no-daemon
 
-      - name: Upload APK
+      - name: Upload Zion User APK
         uses: actions/upload-artifact@v4
         with:
-          name: zion-church-debug-apk
+          name: zion-user-debug-apk
           path: zion-native-android-starter/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Zion Admin APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zion-admin-debug-apk
+          path: zion-native-android-starter/admin-app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
