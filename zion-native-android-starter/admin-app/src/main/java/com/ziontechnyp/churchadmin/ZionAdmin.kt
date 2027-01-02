@@ -2,6 +2,7 @@ package com.ziontechnyp.churchadmin
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -272,8 +273,11 @@ private fun af(key: String, label: String, required: Boolean = false, multiline:
 private val ZION_ADMIN_MODULES = listOf(
     ZionAdminModule("churches", "Churches", "Create and maintain church profiles.", listOf(
         af("name", "Church name", true), af("code", "Church code", true), af("email", "Email"),
-        af("phone", "Phone"), af("city", "City"), af("state", "State"), af("country", "Country", hint = "India"),
-        af("is_active", "Active (1 or 0)", hint = "1")
+        af("phone", "Phone"), af("website", "Website URL"), af("logo_url", "Church photo URL (HTTPS)"),
+        af("address_line1", "Address line 1"), af("address_line2", "Address line 2"),
+        af("city", "City"), af("state", "State"), af("postal_code", "Postal / PIN code"),
+        af("country", "Country", hint = "India"), af("latitude", "Map latitude"),
+        af("longitude", "Map longitude"), af("is_active", "Active (1 or 0)", hint = "1")
     ), mainOnly = true),
     ZionAdminModule("members", "Members", "Member profiles and membership status.", listOf(
         af("name", "Full name", true), af("member_code", "Member code"), af("email", "Email"),
@@ -339,7 +343,7 @@ private val ZION_ADMIN_MODULES = listOf(
     ZionAdminModule("admins", "Admin accounts", "View and activate or deactivate Small Admin accounts.", emptyList(), mainOnly = true, createAllowed = false),
     ZionAdminModule("donations", "Donation settings", "Configure UPI details for church or public donations.", listOf(
         af("upi_vpa", "UPI ID", true), af("payee_name", "Payee name", true),
-        af("donation_note", "Donation note"), af("suggested_amounts_json", "Suggested amounts (comma separated)", hint = "100,200,500"),
+        af("donation_note", "Donation note"),
         af("status", "Status", hint = "ACTIVE"), af("audience_scope", "Audience", hint = "CHURCH")
     ), mainOnly = true)
 )
@@ -611,7 +615,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
 
     if (token.isBlank()) {
         Column(
-            Modifier.fillMaxSize().background(Color(0xFFF5F7FB)).verticalScroll(rememberScrollState()).padding(24.dp),
+            Modifier.fillMaxSize().background(Color(0xFFF5F7FB)).animateContentSize().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.Center
         ) {
             Text("ZION ADMIN", color = Color(0xFF3154A4), fontWeight = FontWeight.Bold)
@@ -651,7 +655,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
         }
     } else if (editorModule != null) {
         val module = editorModule!!
-        Column(Modifier.fillMaxSize().background(Color(0xFFF5F7FB))) {
+        Column(Modifier.fillMaxSize().background(Color(0xFFF5F7FB)).animateContentSize()) {
             Row(
                 Modifier.fillMaxWidth().background(Color.White).padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically

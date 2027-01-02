@@ -7,11 +7,19 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,12 +63,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessaging
+import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -89,6 +99,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         ZionNotificationChannels.create(this)
         readNotificationIntent(intent)
         selectedChurchId = getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
@@ -590,7 +601,15 @@ private fun ZionApp(
                     modifier = Modifier.weight(1f)
                 )
             }
-            when (activeTab) {
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = {
+                    (fadeIn(animationSpec = tween(240)) + slideInVertically(animationSpec = tween(240)) { it / 22 })
+                        .togetherWith(fadeOut(animationSpec = tween(170)) + slideOutVertically(animationSpec = tween(170)) { -it / 28 })
+                },
+                label = "zion-tab-transition"
+            ) { displayedTab ->
+                when (displayedTab) {
                 ZionTab.HOME -> HomeScreen(
                     selectedChurch, churches, loadingChurches, churchError,
                     notificationDestination, notice, onChurchSelected, onTabSelected, onLibraryTypeSelected
@@ -634,6 +653,7 @@ private fun ZionApp(
                 ZionTab.SETTINGS -> SettingsScreen(
                     selectedChurch, churches, onChurchSelected
                 )
+            }
             }
         }
     }
@@ -1254,6 +1274,22 @@ private fun ChurchDirectoryScreen(
                         colors = CardDefaults.cardColors(containerColor = Color.White)
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (church.photoUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = church.photoUrl,
+                                    contentDescription = church.name + " church photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxWidth().height(164.dp)
+                                )
+                            } else {
+                                Box(
+                                    Modifier.fillMaxWidth().height(112.dp)
+                                        .background(Brush.verticalGradient(listOf(Color(0xFF174C4A), Color(0xFF5A9B86)))),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("✝", color = Color.White, style = MaterialTheme.typography.displayMedium)
+                                }
+                            }
                             Text(church.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             val address = listOf(
                                 church.addressLine1, church.addressLine2, church.city,

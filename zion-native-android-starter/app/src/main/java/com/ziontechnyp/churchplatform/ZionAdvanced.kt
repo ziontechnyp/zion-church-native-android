@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -166,7 +167,7 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
     LaunchedEffect(token){if(token.isNotBlank())runCatching{withContext(Dispatchers.IO){ZionMemberApi.profile(token)}}.onSuccess{u->name=u?.optString("name").orEmpty();email=u?.optString("email").orEmpty();phone=u?.optString("phone").orEmpty()}.onFailure{ZionMemberApi.clear(ctx);token="";message="Please sign in again."}}
     Column(Modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text("Your Zion account",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-        Text("Member accounts are separate from administrator access.",color=Color(0xFF64748B))
+        Text("Members and church administrators can sign in here to manage their personal profile. Admin workspace controls remain in the separate Zion Admin app.",color=Color(0xFF64748B))
         Text(
             if(churchId.isBlank()) "Audience: Others — no church membership required."
             else "Selected church: "+(churchName ?: "Your church"),
@@ -180,7 +181,7 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
             if(registering)OutlinedTextField(name,{name=it},label={Text("Your name")},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(email,{email=it},label={Text("Email")},modifier=Modifier.fillMaxWidth())
             if(registering)OutlinedTextField(phone,{phone=it},label={Text("Phone (optional)")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(password,{password=it},label={Text("Password (10 characters minimum)")},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(password,{password=it},label={Text(if(registering)"Password (10 characters minimum)" else "Password")},modifier=Modifier.fillMaxWidth())
             Button(
                 onClick = {
                     scope.launch {
@@ -200,7 +201,7 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
                         }
                     }
                 },
-                enabled = !busy && email.isNotBlank() && password.length >= 10 && (!registering || name.length >= 2),
+                enabled = !busy && email.contains("@") && password.isNotBlank() && (!registering || (password.length >= 10 && name.length >= 2)),
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (busy) "Please wait…" else if (registering) "Create account" else "Sign in") }
             OutlinedButton(onClick={registering=!registering},modifier=Modifier.fillMaxWidth()){Text(if(registering)"Already registered? Sign in" else "Create a member account")}
@@ -232,7 +233,10 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
 }
 
 @Composable internal fun ZionDonationScreen(churchId:String,churchName:String?){
-    val ctx=LocalContext.current;var data by remember{mutableStateOf<JSONObject?>(null)};var amount by remember{mutableStateOf("")};var message by remember{mutableStateOf("")};var loading by remember{mutableStateOf(true)}
+    val ctx=LocalContext.current
+    var data by remember{mutableStateOf<JSONObject?>(null)}
+    var message by remember{mutableStateOf("")}
+    var loading by remember{mutableStateOf(true)}
     LaunchedEffect(churchId){loading=true;try{data=withContext(Dispatchers.IO){ZionMemberApi.donation(churchId).takeIf{it.optBoolean("configured")}}}catch(e:Exception){message=e.message.orEmpty()}finally{loading=false}}
     Column(Modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text(
@@ -240,23 +244,40 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
             style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold
         )
         Text(
-            if(churchId.isBlank()) "Donation settings for people using Zion as Others."
+            if(churchId.isBlank()) "Choose the Zion central payee."
             else "Supporting "+(churchName ?: "your church")+".",
             color=Color(0xFF64748B), style=MaterialTheme.typography.bodySmall
         )
-        when{loading->Text("Loading donation settings…");data==null->Text("UPI donation details are not configured for this audience.")
-            else->{val d=data!!;Text(d.optString("payee_name"),style=MaterialTheme.typography.titleLarge);Text("UPI ID: "+d.optString("upi_vpa"))
-                val amounts=d.optJSONArray("suggested_amounts")?:JSONArray();Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){for(i in 0 until amounts.length()){val a=amounts.optInt(i);OutlinedButton(onClick={amount=a.toString()}){Text("₹"+a)}}}
-                OutlinedTextField(amount,{amount=it},label={Text("Donation amount (₹)")},modifier=Modifier.fillMaxWidth())
-                Button(onClick={val v=amount.toDoubleOrNull();if(v==null||v<=0||v>100000)message="Enter a valid amount." else{val uri=Uri.Builder().scheme("upi").authority("pay").appendQueryParameter("pa",d.optString("upi_vpa")).appendQueryParameter("pn",d.optString("payee_name")).appendQueryParameter("am",String.format(java.util.Locale.US,"%.2f",v)).appendQueryParameter("cu","INR").appendQueryParameter("tn",d.optString("donation_note","Zion donation")).build();runCatching{ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW,uri),"Pay with a UPI app"));message="Check the payee in your UPI app before paying."}.onFailure{message="No UPI app could open this payment link."}}},modifier=Modifier.fillMaxWidth()){Text("Continue to UPI app")}
-                Text("Keep the UPI receipt. Opening a UPI app is not proof that the donation settled.",color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
-            }}
+        when{
+            loading->Text("Loading UPI details…")
+            data==null->Text("UPI donation details are not configured for this audience.")
+            else->{
+                val d=data!!
+                Text(d.optString("payee_name"),style=MaterialTheme.typography.titleLarge)
+                Text("UPI ID: "+d.optString("upi_vpa"))
+                Text("Zion does not choose or prefill a donation amount. Enter the amount inside your UPI app after checking the recipient.",
+                    color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
+                Button(onClick={
+                    val uri=Uri.Builder().scheme("upi").authority("pay")
+                        .appendQueryParameter("pa",d.optString("upi_vpa"))
+                        .appendQueryParameter("pn",d.optString("payee_name"))
+                        .appendQueryParameter("cu","INR")
+                        .appendQueryParameter("tn",d.optString("donation_note","Zion donation"))
+                        .build()
+                    runCatching{
+                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW,uri),"Pay with a UPI app"))
+                        message="Enter the amount in your UPI app. Verify the payee before approving."
+                    }.onFailure{message="No UPI app could open this payment link."}
+                },modifier=Modifier.fillMaxWidth()){Text("Open UPI app and enter amount")}
+                Text("Returning from the UPI app does not confirm payment settlement. Keep the payment reference for the church to verify.",
+                    color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
+            }
+        }
         if(message.isNotBlank())Text(message,color=Color(0xFF3154A4))
     }
 }
-
 class ZionMediaPlayerActivity:ComponentActivity(){
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);val url=intent.getStringExtra(EXTRA_URL).orEmpty();val title=intent.getStringExtra(EXTRA_TITLE).orEmpty()
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);window.setFlags(WindowManager.LayoutParams.FLAG_SECURE,WindowManager.LayoutParams.FLAG_SECURE);val url=intent.getStringExtra(EXTRA_URL).orEmpty();val title=intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val web=WebView(this).apply{webViewClient=WebViewClient();webChromeClient=WebChromeClient();settings.javaScriptEnabled=true;settings.domStorageEnabled=true;settings.mediaPlaybackRequiresUserGesture=true;settings.mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW}
         setContentView(web);web.loadDataWithBaseURL("https://ziontechnyp.github.io/",html(url,title),"text/html","UTF-8",null)
     }
