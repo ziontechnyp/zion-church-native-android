@@ -339,7 +339,8 @@ private val ZION_ADMIN_MODULES = listOf(
         af("display_name", "Person's name", true), af("request_text", "Prayer request", true, multiline = true),
         af("requester_phone", "Contact phone"), af("requester_email", "Contact email"), af("requester_city", "City"),
         af("category", "Category", hint = "OTHER"), af("urgency", "Priority", hint = "NORMAL"),
-        af("preferred_contact", "Preferred contact", hint = "NONE"), af("is_private", "Keep this request private", hint = "1")
+        af("preferred_contact", "Preferred contact", hint = "NONE"), af("is_private", "Keep this request private", hint = "1"),
+        af("status", "Request status", hint = "PENDING"), af("review_note", "Admin note", multiline = true)
     ), createAllowed = true),
     ZionAdminModule("finance", "Financial records", "Record income and event expenses. Event expenses are restricted until the event ends.", listOf(
         af("entry_type", "Type (INCOME/EXPENSE)", true), af("category", "Category", true),
@@ -654,6 +655,13 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
     val canEdit = selectedModule?.let { module ->
         role == "MAIN_ADMIN" || permissions.any { it.optString("module_key") == module.key && it.optInt("can_edit") == 1 }
     } ?: false
+    val canView = selectedModule?.let { module ->
+        role == "MAIN_ADMIN" || permissions.any { it.optString("module_key") == module.key && it.optInt("can_view") == 1 }
+    } ?: false
+    val canManageAttendance = role == "MAIN_ADMIN" || permissions.any {
+        it.optString("module_key") == "attendance" && it.optString("church_id") == selectedChurch &&
+            (it.optInt("can_create") == 1 || it.optInt("can_edit") == 1)
+    }
 
     fun openModule(module: ZionAdminModule) {
         searchQuery = ""
@@ -823,21 +831,119 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
-                        module.fields.forEach { field ->
-                            OutlinedTextField(
-                                value = formValues[field.key].orEmpty(),
-                                onValueChange = { formValues = formValues + (field.key to it) },
-                                label = { Text(field.label + if (field.required) " *" else "") },
-                                placeholder = { if (field.hint.isNotBlank()) Text(field.hint) },
-                                modifier = Modifier.fillMaxWidth(),
-                                minLines = if (field.multiline) 3 else 1,
-                                maxLines = if (field.multiline) 7 else 1,
-                                shape = RoundedCornerShape(13.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF3155B7),
-                                    unfocusedBorderColor = Color(0xFFD8DFEA)
-                                )
+                        if (module.key == "attendance" && editingRecord == null && attendanceEvents.isNotEmpty()) {
+                            Text("Link this session to an existing event", fontWeight = FontWeight.SemiBold, color = Color(0xFF344054))
+                            ZionAdminChoiceField(
+                                label = "Select event",
+                                value = selectedAttendanceEventId,
+                                options = listOf("" to "Custom service / session") + attendanceEvents.map { event ->
+                                    event.optString("id") to (event.optString("title") + " · " + event.optString("start_at").take(10))
+                                },
+                                onValueChange = { eventId ->
+                                    selectedAttendanceEventId = eventId
+                                    val event = attendanceEvents.firstOrNull { it.optString("id") == eventId }
+                                    if (event != null) {
+                                        val date = event.optString("start_at").take(10)
+                                        formValues = formValues +
+                                            ("title" to event.optString("title")) +
+                                            ("session_date" to date) +
+                                            ("service_name" to "Event")
+                                    }
+                                }
                             )
+                            Text("Choosing an event fills its title and date. The app checks for an existing session before creating another one.",
+                                color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+                        }
+                        module.fields.forEach { field ->
+                            when {
+                                module.key == "finance" && field.key == "entry_type" -> ZionAdminChoiceField(
+                                    label = "Transaction type",
+                                    value = formValues[field.key].orEmpty().ifBlank { "INCOME" },
+                                    options = listOf("INCOME" to "Income received", "EXPENSE" to "Expense paid"),
+                                    onValueChange = { formValues = formValues + (field.key to it) }
+                                )
+                                module.key == "finance" && field.key == "category" -> {
+                                    val categories = if (formValues["entry_type"] == "EXPENSE")
+                                        listOf("UTILITIES", "MAINTENANCE", "OUTREACH", "EVENT_EXPENSE", "STAFF", "TRANSPORT", "OTHER")
+                                    else listOf("TITHES", "OFFERING", "DONATION", "EVENT_INCOME", "MISSIONS", "OTHER")
+                                    val categoryOptions = (categories + formValues[field.key].orEmpty()).filter { it.isNotBlank() }.distinct()
+                                    ZionAdminChoiceField(
+                                        label = "Category",
+                                        value = formValues[field.key].orEmpty().ifBlank { categories.first() },
+                                        options = categoryOptions.map { it to it.replace("_", " ").lowercase().replaceFirstChar { c -> c.uppercase() } },
+                                        onValueChange = { formValues = formValues + (field.key to it) }
+                                    )
+                                }
+                                module.key == "finance" && field.key == "event_id" -> {
+                                    ZionAdminChoiceField(
+                                        label = "Link to event (optional)",
+                                        value = formValues[field.key].orEmpty(),
+                                        options = listOf("" to "General / not linked to an event") + financeEvents.map { event ->
+                                            event.optString("id") to (event.optString("title") + " · " + event.optString("start_at").take(10))
+                                        },
+                                        onValueChange = { formValues = formValues + (field.key to it) }
+                                    )
+                                }
+                                module.key == "prayer_requests" && field.key == "category" -> ZionAdminChoiceField(
+                                    label = "Prayer category",
+                                    value = formValues[field.key].orEmpty().ifBlank { "OTHER" },
+                                    options = listOf("SPIRITUAL" to "Spiritual growth", "FAMILY" to "Family", "HEALTH" to "Health", "FINANCIAL" to "Financial needs", "OTHER" to "Other"),
+                                    onValueChange = { formValues = formValues + (field.key to it) }
+                                )
+                                module.key == "prayer_requests" && field.key == "urgency" -> ZionAdminChoiceField(
+                                    label = "Priority",
+                                    value = formValues[field.key].orEmpty().ifBlank { "NORMAL" },
+                                    options = listOf("NORMAL" to "Normal", "HIGH" to "High", "URGENT" to "Urgent"),
+                                    onValueChange = { formValues = formValues + (field.key to it) }
+                                )
+                                module.key == "prayer_requests" && field.key == "preferred_contact" -> ZionAdminChoiceField(
+                                    label = "Preferred contact",
+                                    value = formValues[field.key].orEmpty().ifBlank { "NONE" },
+                                    options = listOf("NONE" to "No contact requested", "PHONE" to "Phone", "EMAIL" to "Email"),
+                                    onValueChange = { formValues = formValues + (field.key to it) }
+                                )
+                                module.key == "prayer_requests" && field.key == "status" -> ZionAdminChoiceField(
+                                    label = "Request status",
+                                    value = formValues[field.key].orEmpty().ifBlank { "PENDING" },
+                                    options = listOf("PENDING" to "Pending", "APPROVED" to "Reviewed / approved", "ARCHIVED" to "Archived"),
+                                    onValueChange = { formValues = formValues + (field.key to it) }
+                                )
+                                (module.key == "prayer_requests" && field.key == "is_private") ||
+                                    (module.key == "churches" && field.key == "is_active") -> {
+                                    val checked = formValues[field.key] != "0" && formValues[field.key] != "false"
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = checked, onCheckedChange = {
+                                            formValues = formValues + (field.key to if (it) "1" else "0")
+                                        })
+                                        Column(Modifier.weight(1f)) {
+                                            Text(if (field.key == "is_private") "Keep this prayer request private" else "Church is active",
+                                                fontWeight = FontWeight.Medium, color = Color(0xFF344054))
+                                            Text(if (field.key == "is_private") "Only authorised church administrators can view it." else "Inactive churches are hidden from member selection.",
+                                                style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                                        }
+                                    }
+                                }
+                                module.key == "members" && field.key == "status" -> ZionAdminChoiceField(
+                                    label = "Membership status",
+                                    value = formValues[field.key].orEmpty().ifBlank { "ACTIVE" },
+                                    options = listOf("ACTIVE" to "Active", "INACTIVE" to "Inactive"),
+                                    onValueChange = { formValues = formValues + (field.key to it) }
+                                )
+                                else -> OutlinedTextField(
+                                    value = formValues[field.key].orEmpty(),
+                                    onValueChange = { formValues = formValues + (field.key to it) },
+                                    label = { Text(field.label + if (field.required) " *" else "") },
+                                    placeholder = { if (field.hint.isNotBlank()) Text(field.hint) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    minLines = if (field.multiline) 3 else 1,
+                                    maxLines = if (field.multiline) 7 else 1,
+                                    shape = RoundedCornerShape(13.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = Color(0xFF3155B7),
+                                        unfocusedBorderColor = Color(0xFFD8DFEA)
+                                    )
+                                )
+                            }
                         }
                         if (module.key == "finance") {
                             Text("Enter the amount in rupees. The app converts it to paise before saving. Event-linked expenses are accepted only after the event ends.",
