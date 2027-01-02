@@ -378,7 +378,6 @@ class MainActivity : ComponentActivity() {
             .putBoolean(ZionMessagingService.KEY_AUDIENCE_PROMPTED, true)
             .apply()
         requestNotificationPermissionOnFirstLaunch()
-        if (canReceiveNotifications()) registerPushToken(churchId)
     }
 
     private fun requestNotificationPermissionOnFirstLaunch() {
