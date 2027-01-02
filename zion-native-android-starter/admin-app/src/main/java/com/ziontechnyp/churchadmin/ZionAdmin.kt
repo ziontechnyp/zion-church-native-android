@@ -386,8 +386,9 @@ internal object ZionAdminApi {
         onProgress("Reading and validating all Bible books…")
         val books = parseTeluguUsfmArchive(zipBytes)
         val totalVerses = books.sumOf { it.verses.size }
-        if (books.size < 60 || totalVerses < 20000) {
-            throw IOException("The Telugu source did not pass completeness validation (" + books.size + " books, " + totalVerses + " verses). Nothing was published.")
+        if (books.size != 66 || books.map { it.code }.toSet().size != 66 || totalVerses < 20000) {
+            val missing = teluguBookCodes.filterNot { code -> books.any { it.code == code } }
+            throw IOException("The Telugu source must contain all 66 Bible books and at least 20,000 verses. Found " + books.size + " books and " + totalVerses + " verses. Missing: " + missing.joinToString(", ") + ". Nothing was published.")
         }
         val translation = call("/api/admin/bible/translations", "POST",
             JSONObject()
