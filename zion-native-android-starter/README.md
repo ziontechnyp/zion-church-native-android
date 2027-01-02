@@ -18,7 +18,7 @@ Application ID: `com.ziontechnyp.churchplatform`
 
 The User app includes home and church selection, Others audience, songs, encouragement, media and group library, daily verses, Bible reader, events, multi-question quizzes, prayer requests, member profiles, UPI donation handoff, saved items, local event reminders and Firebase Cloud Messaging notifications.
 
-The User app keeps its existing Firebase Android identity and automatic FCM registration. Notification taps open the relevant User content section. Offline Bible access is limited to translations marked for offline use; do not package copyrighted translations without the required licence.
+The User app keeps its existing Firebase Android identity and automatic FCM registration. It has its own adaptive launcher icon. Notification taps open the relevant User content section. Offline Bible access is limited to translations marked for offline use; do not package copyrighted translations without the required licence.
 
 ## Zion Admin app
 
@@ -38,7 +38,7 @@ The Admin client uses the same protected server routes as the web Admin and resp
 - Access, transfer and notification approvals
 - Small Admin creation from an existing member, church/module assignment editing, and account activation/deactivation
 
-The Admin app is built without the User app's member navigation or screens. Server-side permission checks remain authoritative.
+The Admin app is built without the User app's member navigation or screens and has a distinct shield-style adaptive launcher icon. Server-side permission checks remain authoritative.
 
 ## Build two testing APKs
 
@@ -51,7 +51,7 @@ The workflow builds both app modules independently. Debug APKs are for testing o
 
 ## Production release
 
-See `PLAY_STORE_RELEASE.md` for the two independent Play Store release workflows. **Release Zion User Android App** builds only the User AAB; **Release Zion Admin Android App** builds only the Admin AAB. Their artifacts are `zion-user-play-store-aab` and `zion-admin-play-store-aab`. Each AAB is uploaded to its own Play Console app listing. The workflows do not automatically publish either app.
+See `PLAY_STORE_RELEASE.md` for the two independent Play Store release workflows. **Release Zion User Android App** builds only the User AAB; **Release Zion Admin Android App** builds only the Admin AAB. CI also assembles both release bundles without production signing as a compilation check. Their artifacts are `zion-user-play-store-aab` and `zion-admin-play-store-aab`. Each AAB is uploaded to its own Play Console app listing. The workflows do not automatically publish either app.
 
 Before Play submission, test each app on physical devices, configure signing and separate Play Console listings, verify the User app's notifications, payment handoff and media providers, complete privacy/data-safety declarations, and replace all publisher/contact placeholders.
 
