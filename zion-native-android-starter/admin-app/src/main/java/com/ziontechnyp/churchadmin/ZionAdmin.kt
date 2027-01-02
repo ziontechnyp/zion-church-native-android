@@ -5,8 +5,6 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
@@ -355,14 +353,14 @@ internal object ZionAdminApi {
                             .ifBlank { usfmHeader(source, "h") }
                         val chapterMarks = Regex("\\\\c\\s+(\\d+)").findAll(source).toList()
                         val verses = mutableListOf<TeluguVerseImport>()
-                        chapterMarks.forEachIndexed { chapterIndex, chapterMark ->
-                            val chapter = chapterMark.groupValues[1].toIntOrNull() ?: return@forEachIndexed
+                        chapterMarks.forEachIndexed chapterLoop@ { chapterIndex, chapterMark ->
+                            val chapter = chapterMark.groupValues[1].toIntOrNull() ?: return@chapterLoop
                             val start = chapterMark.range.last + 1
                             val end = if (chapterIndex + 1 < chapterMarks.size) chapterMarks[chapterIndex + 1].range.first else source.length
                             val segment = source.substring(start, end)
                             val verseMarks = Regex("\\\\v\\s+(\\d+)(?:-[0-9]+)?\\s+").findAll(segment).toList()
-                            verseMarks.forEachIndexed { verseIndex, verseMark ->
-                                val verseNumber = verseMark.groupValues[1].toIntOrNull() ?: return@forEachIndexed
+                            verseMarks.forEachIndexed verseLoop@ { verseIndex, verseMark ->
+                                val verseNumber = verseMark.groupValues[1].toIntOrNull() ?: return@verseLoop
                                 val verseStart = verseMark.range.last + 1
                                 val verseEnd = if (verseIndex + 1 < verseMarks.size) verseMarks[verseIndex + 1].range.first else segment.length
                                 val verseText = cleanUsfmVerse(segment.substring(verseStart, verseEnd))
