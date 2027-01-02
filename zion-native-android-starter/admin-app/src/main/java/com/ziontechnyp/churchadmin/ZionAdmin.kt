@@ -5,6 +5,8 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
@@ -636,6 +638,52 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
     var permissionAdminId by remember { mutableStateOf("") }
     var permissionAdminName by remember { mutableStateOf("") }
     var selectedPermissionPairs by remember { mutableStateOf(emptySet<String>()) }
+    var showStudyLibrary by remember { mutableStateOf(false) }
+    var studyResources by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var studyLibraryBusy by remember { mutableStateOf(false) }
+    var studyLibraryLoading by remember { mutableStateOf(false) }
+    var studyLibraryMessage by remember { mutableStateOf("") }
+    var studyPdfTitle by remember { mutableStateOf("") }
+    var studyPdfLanguage by remember { mutableStateOf("Telugu") }
+
+    fun loadStudyResources() {
+        if (role != "MAIN_ADMIN" || token.isBlank()) return
+        scope.launch {
+            studyLibraryLoading = true
+            try {
+                studyResources = withContext(Dispatchers.IO) { ZionAdminApi.studyResources(token) }
+            } catch (error: Exception) {
+                studyLibraryMessage = error.message ?: "Could not load the shared study library."
+            } finally { studyLibraryLoading = false }
+        }
+    }
+
+    val studyPdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && role == "MAIN_ADMIN") {
+            scope.launch {
+                studyLibraryBusy = true
+                studyLibraryMessage = "Reading PDF…"
+                try {
+                    val saved = withContext(Dispatchers.IO) {
+                        val filename = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        } ?: "study-resource.pdf"
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: throw IOException("Could not read the selected PDF.")
+                        if (bytes.size > 4 * 1024 * 1024) throw IOException("Choose a text-searchable PDF smaller than 4 MiB.")
+                        if (!filename.endsWith(".pdf", true)) throw IOException("Only PDF files are supported.")
+                        ZionAdminApi.uploadStudyPdf(token, filename, studyPdfTitle.ifBlank { filename.substringBeforeLast(".") },
+                            studyPdfLanguage, bytes)
+                    }
+                    studyPdfTitle = ""
+                    studyLibraryMessage = saved.optString("message", "PDF added to the shared library.")
+                    loadStudyResources()
+                } catch (error: Exception) {
+                    studyLibraryMessage = error.message ?: "PDF upload failed."
+                } finally { studyLibraryBusy = false }
+            }
+        }
+    }
 
     fun loadProfile(activeToken: String) {
         scope.launch {
@@ -673,6 +721,10 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
 
     LaunchedEffect(token) {
         if (token.isNotBlank() && role.isBlank()) loadProfile(token)
+    }
+
+    LaunchedEffect(role, token) {
+        if (role == "MAIN_ADMIN" && token.isNotBlank()) loadStudyResources()
     }
 
     fun loadModule(module: ZionAdminModule, churchId: String) {
