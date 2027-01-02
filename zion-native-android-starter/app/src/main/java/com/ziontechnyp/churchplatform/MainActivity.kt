@@ -1129,7 +1129,7 @@ private fun PrayerRequestScreen(
                 if (church == null) {
                     "You can send a prayer request without joining a church or creating an account. It will be received by the Zion central prayer team."
                 } else {
-                    "Your request will be sent to the prayer team of \${church.name}."
+                    "Your request will be sent to the prayer team of ${church.name}."
                 },
                 Modifier.padding(14.dp), color = Color(0xFF475569)
             )
