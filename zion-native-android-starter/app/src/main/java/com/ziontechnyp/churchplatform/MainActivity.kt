@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -96,12 +97,16 @@ class MainActivity : ComponentActivity() {
         notificationPermissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-            if (granted) registerPushToken(selectedChurchId)
+            val preferences = getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
+            if (granted && preferences.getBoolean(ZionMessagingService.KEY_AUDIENCE_PROMPTED, false)) {
+                registerPushToken(selectedChurchId)
+            }
         }
 
         setContent {
             MaterialTheme {
                 var churches by remember { mutableStateOf(emptyList<ZionChurch>()) }
+                var showAudiencePrompt by remember { mutableStateOf(false) }
                 var activeTab by remember { mutableStateOf(ZionTab.HOME) }
                 var libraryType by remember { mutableStateOf("songs") }
                 var searchQuery by remember { mutableStateOf("") }
@@ -143,8 +148,13 @@ class MainActivity : ComponentActivity() {
                             getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
                                 .edit().putString(ZionMessagingService.KEY_CHURCH_ID, "").apply()
                         }
-                        // A blank church ID means "Others" (not part of a church).
-                        if (canReceiveNotifications()) registerPushToken(selectedChurchId)
+                        // Ask once on first open; the person can choose a church or continue as Others.
+                        val preferences = getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
+                        if (!preferences.getBoolean(ZionMessagingService.KEY_AUDIENCE_PROMPTED, false)) {
+                            showAudiencePrompt = true
+                        } else if (canReceiveNotifications()) {
+                            registerPushToken(selectedChurchId)
+                        }
                     } catch (error: Exception) {
                         churchError = error.message ?: "Network error"
                     } finally {
@@ -246,7 +256,11 @@ class MainActivity : ComponentActivity() {
                     quizFeedback = quizFeedback,
                     prayerStatus = prayerStatus,
                     prayerSubmitting = prayerSubmitting,
-                    onChurchSelected = { church -> selectChurch(church?.id.orEmpty()) },
+                    showAudiencePrompt = showAudiencePrompt,
+                    onChurchSelected = { church ->
+                        selectChurch(church?.id.orEmpty())
+                        showAudiencePrompt = false
+                    },
                     onToggleSave = { item ->
                         val added = ZionSavedLibrary.toggle(this@MainActivity, item)
                         savedItems = ZionSavedLibrary.load(this@MainActivity)
@@ -288,14 +302,15 @@ class MainActivity : ComponentActivity() {
                             runOnUiThread { quizFeedback = quizFeedback + (item.id to feedback) }
                         }.start()
                     },
-                    onSubmitPrayer = { name, requestText, isPrivate ->
+                    onSubmitPrayer = { fields, isPrivate ->
                         prayerSubmitting = true
                         prayerStatus = null
                         Thread {
                             val resultMessage = try {
-                                ZionApi.submitPrayerRequest(
-                                    selectedChurchId, requestText, name, isPrivate
-                                ).optString("message", "Your request was submitted.")
+                                val requestFields = fields.toMutableMap()
+                                if (selectedChurchId.isNotBlank()) requestFields["church_id"] = selectedChurchId
+                                ZionApi.submitPrayerRequest(requestFields, isPrivate)
+                                    .optString("message", "Your request was submitted.")
                             } catch (error: Exception) {
                                 "Could not submit the prayer request: ${error.message ?: "Network error"}"
                             }
@@ -333,7 +348,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (canReceiveNotifications()) registerPushToken(selectedChurchId)
+        val preferences = getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
+        if (preferences.getBoolean(ZionMessagingService.KEY_AUDIENCE_PROMPTED, false) && canReceiveNotifications()) {
+            registerPushToken(selectedChurchId)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -355,16 +373,24 @@ class MainActivity : ComponentActivity() {
     private fun selectChurch(churchId: String) {
         selectedChurchId = churchId
         getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
-            .edit().putString(ZionMessagingService.KEY_CHURCH_ID, churchId).apply()
+            .edit()
+            .putString(ZionMessagingService.KEY_CHURCH_ID, churchId)
+            .putBoolean(ZionMessagingService.KEY_AUDIENCE_PROMPTED, true)
+            .apply()
         if (canReceiveNotifications()) registerPushToken(churchId)
     }
 
     private fun requestNotificationPermissionOnFirstLaunch() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || canReceiveNotifications()) {
+        val preferences = getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
+        if (preferences.getBoolean(ZionMessagingService.KEY_AUDIENCE_PROMPTED, false) &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || canReceiveNotifications())
+        ) {
             registerPushToken(selectedChurchId)
             return
         }
-        val preferences = getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
+        if (preferences.getBoolean(ZionMessagingService.KEY_AUDIENCE_PROMPTED, false).not() &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        ) return
         if (!preferences.getBoolean(ZionMessagingService.KEY_NOTIFICATION_PROMPTED, false)) {
             preferences.edit().putBoolean(ZionMessagingService.KEY_NOTIFICATION_PROMPTED, true).apply()
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -485,6 +511,7 @@ private fun ZionApp(
     quizFeedback: Map<String, String>,
     prayerStatus: String?,
     prayerSubmitting: Boolean,
+    showAudiencePrompt: Boolean,
     onChurchSelected: (ZionChurch?) -> Unit,
     onToggleSave: (ZionContentItem) -> Unit,
     onRemoveSaved: (ZionContentItem) -> Unit,
@@ -501,6 +528,30 @@ private fun ZionApp(
     val selectedNavTab = if (activeTab in listOf(
             ZionTab.QUIZZES, ZionTab.PRAYER, ZionTab.CHURCHES, ZionTab.SAVED, ZionTab.SETTINGS, ZionTab.ACCOUNT, ZionTab.DONATE
         )) ZionTab.MORE else activeTab
+
+    if (showAudiencePrompt) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Which church do you attend?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Choose your church to receive its published updates. You can also use Zion without belonging to a church.")
+                    if (loadingChurches && churches.isEmpty()) {
+                        Text("Loading church list…", color = Color(0xFF64748B))
+                    } else if (!churchError.isNullOrBlank() && churches.isEmpty()) {
+                        Text(churchError, color = Color(0xFFB45309))
+                    } else {
+                        ChurchPicker(churches, selectedChurch, onChurchSelected)
+                    }
+                    Text("Not part of a church? Continue as Others. You can change this choice later in About.",
+                        color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onChurchSelected(null) }) { Text("Continue as Others") }
+            }
+        )
+    }
 
     Scaffold(
         containerColor = Color(0xFFF6F7FB),
@@ -951,12 +1002,11 @@ private fun QuizScreen(
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
         Text("Quizzes & activities", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(church?.name ?: "Choose your church to see its activities.", color = Color(0xFF64748B))
+        Text(church?.name ?: "Others — quizzes shared with non-church users.", color = Color(0xFF64748B))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onRefresh) { Text("Refresh ↻") }
         }
         when {
-            church == null -> EmptyState("Choose a church first", "Published quiz activities will appear here.")
             loading -> EmptyState("Loading quizzes…", "Connecting to Zion.")
             error != null -> EmptyState("Couldn't load quizzes", error)
             items.isEmpty() -> EmptyState("No quizzes published yet", "Your church will publish activities here.")
