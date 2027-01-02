@@ -154,6 +154,16 @@ internal object ZionAdminApi {
     fun notifyContent(token: String, module: String, id: String): JSONObject =
         call("/api/modules/" + enc(module) + "/" + enc(id) + "/notify", "POST", JSONObject(), token)
 
+    fun sendNotification(token: String, title: String, message: String, audience: String, churchId: String, destination: String): JSONObject {
+        val body = JSONObject()
+            .put("title", title)
+            .put("message", message)
+            .put("recipient_scope", audience)
+            .put("target_screen", destination)
+        if (audience == "CHURCH") body.put("church_id", churchId)
+        return call("/api/notifications/send", "POST", body, token)
+    }
+
     fun reviewNotification(token: String, id: String, approved: Boolean): JSONObject =
         call("/api/notifications/" + enc(id) + "/review", "POST",
             JSONObject().put("status", if (approved) "APPROVED" else "REJECTED"), token)
@@ -382,6 +392,13 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
     var assignmentChurchId by remember { mutableStateOf("") }
     var assignmentPassword by remember { mutableStateOf("") }
     var assignmentModules by remember { mutableStateOf(setOf("members")) }
+    var showNotificationDialog by remember { mutableStateOf(false) }
+    var notificationTitle by remember { mutableStateOf("") }
+    var notificationBody by remember { mutableStateOf("") }
+    var notificationAudience by remember { mutableStateOf("CHURCH") }
+    var notificationDestination by remember { mutableStateOf("home") }
+    var notificationBusy by remember { mutableStateOf(false) }
+    var notificationMessage by remember { mutableStateOf("") }
     var assignmentBusy by remember { mutableStateOf(false) }
     var assignmentMessage by remember { mutableStateOf("") }
     var showPermissionEditor by remember { mutableStateOf(false) }
@@ -720,6 +737,18 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                     TextButton(onClick = { selectedModule = null; records = emptyList() }) { Text("← Sections") }
                     Text(module.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     TextButton(onClick = { loadModule(module, selectedChurch) }) { Text("Refresh") }
+                    if (module.key == "notifications" && canCreate) {
+                        Button(onClick = {
+                            notificationTitle = ""
+                            notificationBody = ""
+                            notificationAudience = if (role == "MAIN_ADMIN") {
+                                if (selectedChurch == "*") "ALL" else "CHURCH"
+                            } else "CHURCH"
+                            notificationDestination = "home"
+                            notificationMessage = ""
+                            showNotificationDialog = true
+                        }) { Text("＋ New notification") }
+                    }
                     if (module.key == "admins" && role == "MAIN_ADMIN") {
                         Button(onClick = {
                             scope.launch {
@@ -951,6 +980,46 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             }
         }
     }
+    if (showNotificationDialog) {
+        ZionAdminComposeNotificationDialog(
+            role = role,
+            selectedChurch = selectedChurch,
+            churches = churches,
+            title = notificationTitle,
+            onTitleChange = { notificationTitle = it },
+            body = notificationBody,
+            onBodyChange = { notificationBody = it },
+            audience = notificationAudience,
+            onAudienceChange = { notificationAudience = it },
+            destination = notificationDestination,
+            onDestinationChange = { notificationDestination = it },
+            busy = notificationBusy,
+            message = notificationMessage,
+            onDismiss = { if (!notificationBusy) showNotificationDialog = false },
+            onSend = {
+                scope.launch {
+                    notificationBusy = true
+                    notificationMessage = ""
+                    try {
+                        val response = withContext(Dispatchers.IO) {
+                            ZionAdminApi.sendNotification(token, notificationTitle.trim(), notificationBody.trim(),
+                                notificationAudience, selectedChurch, notificationDestination)
+                        }
+                        showNotificationDialog = false
+                        message = if (response.optString("status") == "NO_SUBSCRIBERS") {
+                            "Notification saved, but no registered devices were found for this audience."
+                        } else {
+                            "Notification sent. Firebase accepted " + response.optInt("sent") +
+                                " devices; failed: " + response.optInt("failed") + "."
+                        }
+                        selectedModule?.let { loadModule(it, selectedChurch) }
+                    } catch (error: Exception) {
+                        notificationMessage = error.message ?: "Notification could not be sent."
+                    } finally { notificationBusy = false }
+                }
+            }
+        )
+    }
     if (showPermissionEditor) {
         ZionAdminPermissionDialog(
             adminName = permissionAdminName,
@@ -1035,6 +1104,96 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
             }
         )
     }
+}
+
+@Composable
+private fun ZionAdminComposeNotificationDialog(
+    role: String,
+    selectedChurch: String,
+    churches: List<JSONObject>,
+    title: String,
+    onTitleChange: (String) -> Unit,
+    body: String,
+    onBodyChange: (String) -> Unit,
+    audience: String,
+    onAudienceChange: (String) -> Unit,
+    destination: String,
+    onDestinationChange: (String) -> Unit,
+    busy: Boolean,
+    message: String,
+    onDismiss: () -> Unit,
+    onSend: () -> Unit
+) {
+    val destinations = listOf(
+        "home" to "Home",
+        "events" to "Events",
+        "songs" to "Songs",
+        "quotes" to "Encouragement",
+        "quizzes" to "Quizzes",
+        "audiobooks" to "Audiobooks",
+        "videos" to "Videos",
+        "verses" to "Daily verses",
+        "groups" to "Groups"
+    )
+    var audienceExpanded by remember { mutableStateOf(false) }
+    var destinationExpanded by remember { mutableStateOf(false) }
+    val churchName = churches.firstOrNull { it.optString("id") == selectedChurch }?.optString("name")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New push notification", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(title, onTitleChange, label = { Text("Notification title") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(body, onBodyChange, label = { Text("Message") },
+                    modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 6)
+                Text("Audience", fontWeight = FontWeight.SemiBold)
+                Box {
+                    OutlinedButton(onClick = { audienceExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(when (audience) {
+                            "ALL" -> "All users — church and non-church"
+                            "OTHERS" -> "Others — users without a church"
+                            else -> "One church — " + (churchName ?: "select a church")
+                        })
+                    }
+                    DropdownMenu(expanded = audienceExpanded, onDismissRequest = { audienceExpanded = false }) {
+                        DropdownMenuItem(text = { Text("One church") }, onClick = { onAudienceChange("CHURCH"); audienceExpanded = false })
+                        if (role == "MAIN_ADMIN") {
+                            DropdownMenuItem(text = { Text("All users") }, onClick = { onAudienceChange("ALL"); audienceExpanded = false })
+                            DropdownMenuItem(text = { Text("Others only") }, onClick = { onAudienceChange("OTHERS"); audienceExpanded = false })
+                        }
+                    }
+                }
+                if (audience == "CHURCH") {
+                    Text("Selected church: " + (churchName ?: "Choose one church before sending."),
+                        color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+                }
+                Text("Open destination", fontWeight = FontWeight.SemiBold)
+                Box {
+                    OutlinedButton(onClick = { destinationExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(destinations.firstOrNull { it.first == destination }?.second ?: "Home")
+                    }
+                    DropdownMenu(expanded = destinationExpanded, onDismissRequest = { destinationExpanded = false }) {
+                        destinations.forEach { (value, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { onDestinationChange(value); destinationExpanded = false })
+                        }
+                    }
+                }
+                Text("FCM accepted counts do not prove that a person opened the notification. Test a registered device.",
+                    color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+                if (message.isNotBlank()) Text(message, color = Color(0xFFB45309))
+            }
+        },
+        confirmButton = {
+            Button(onClick = onSend,
+                enabled = !busy && title.isNotBlank() && body.isNotBlank() &&
+                    (audience != "CHURCH" || (selectedChurch.isNotBlank() && selectedChurch != "*"))) {
+                Text(if (busy) "Sending…" else "Send notification")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } }
+    )
 }
 
 @Composable
