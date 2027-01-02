@@ -31,7 +31,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-private const val MEMBER_PREFS = "zion_member_account"
+private const val MEMBER_PREFS = "zion_member_account_secure"
+private const val MEMBER_LEGACY_PREFS = "zion_member_account"
 private const val MEMBER_TOKEN = "member_session_token"
 private const val API_BASE = "https://church-management-platform-api.zion-church-admin.workers.dev"
 
@@ -40,9 +41,30 @@ data class ZionBibleBook(val id:String,val name:String,val chapters:Int)
 data class ZionBibleVerse(val id:String,val bookId:String,val chapter:Int,val number:Int,val text:String)
 
 internal object ZionMemberApi {
-    fun token(c:Context)=c.getSharedPreferences(MEMBER_PREFS,0).getString(MEMBER_TOKEN,"").orEmpty()
-    fun save(c:Context,t:String){c.getSharedPreferences(MEMBER_PREFS,0).edit().putString(MEMBER_TOKEN,t).apply()}
-    fun clear(c:Context){c.getSharedPreferences(MEMBER_PREFS,0).edit().remove(MEMBER_TOKEN).apply()}
+    private fun securePreferences(c:Context)=ZionSecurePreferences.get(c,MEMBER_PREFS)
+    fun token(c:Context):String {
+        return try {
+            val secure=securePreferences(c)
+            val current=secure.getString(MEMBER_TOKEN,"").orEmpty()
+            if(current.isNotBlank()) return current
+            val legacyPrefs=c.getSharedPreferences(MEMBER_LEGACY_PREFS,0)
+            val legacy=legacyPrefs.getString(MEMBER_TOKEN,"").orEmpty()
+            if(legacy.isNotBlank()) secure.edit().putString(MEMBER_TOKEN,legacy).apply()
+            legacyPrefs.edit().remove(MEMBER_TOKEN).apply()
+            legacy
+        } catch (_:Exception) {
+            c.getSharedPreferences(MEMBER_LEGACY_PREFS,0).edit().clear().apply()
+            ""
+        }
+    }
+    fun save(c:Context,t:String){
+        securePreferences(c).edit().putString(MEMBER_TOKEN,t).apply()
+        c.getSharedPreferences(MEMBER_LEGACY_PREFS,0).edit().clear().apply()
+    }
+    fun clear(c:Context){
+        runCatching{securePreferences(c).edit().remove(MEMBER_TOKEN).apply()}
+        c.getSharedPreferences(MEMBER_LEGACY_PREFS,0).edit().clear().apply()
+    }
     private fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
     fun call(path:String,method:String="GET",body:JSONObject?=null,token:String=""):JSONObject {
         val c=(URL(API_BASE+path).openConnection() as HttpURLConnection).apply {
