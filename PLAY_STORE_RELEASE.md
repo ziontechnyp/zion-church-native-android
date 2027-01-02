@@ -1,6 +1,13 @@
 # Zion Android Play Store signing
 
-The release build is configured to read signing credentials only from environment variables. Never commit the keystore file, passwords, alias or base64 keystore contents to this repository.
+The repository builds two separate Android applications:
+
+- **Zion User** — `com.ziontechnyp.churchplatform`
+- **Zion Admin** — `com.ziontechnyp.churchadmin`
+
+The release workflow signs both App Bundles with the configured upload keystore. Each app must have its own Play Console application/listing. The shared upload key can be used for both listings, or separate signing arrangements can be configured later.
+
+The release build reads signing credentials only from environment variables. Never commit the keystore file, passwords, alias or Base64 keystore contents to this repository.
 
 ## 1. Create your private upload keystore
 
@@ -39,8 +46,11 @@ Open the native Android repository → Settings → Secrets and variables → Ac
 
 Do not paste any password or private keystore content into ChatGPT, source code, issues or commits.
 
-## 4. Build the signed AAB
+## 4. Build the two signed AABs
 
-After all four secrets are saved, open Actions → Signed Zion Play Store App Bundle → Run workflow. A signed `.aab` will be available as the `zion-play-store-aab` artifact if signing and the release build succeed.
+After all four secrets are saved, open Actions → **Signed Zion User and Admin Play Store App Bundles** → Run workflow. If both release builds succeed, GitHub Actions uploads separate artifacts:
 
-This workflow builds the App Bundle; it does not publish it to Google Play. Play Console setup, store listing, privacy/data safety, content rating, target audience and review submission still need to be completed by the account owner.
+- `zion-user-play-store-aab`
+- `zion-admin-play-store-aab`
+
+This workflow builds the App Bundles; it does not publish them to Google Play. Complete each Play Console listing, store listing, privacy/data safety, content rating, target audience and review submission separately.
