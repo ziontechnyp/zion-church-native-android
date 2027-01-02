@@ -2,7 +2,6 @@ package com.ziontechnyp.churchplatform
 
 import android.content.Context
 import android.content.Intent
-import android.provider.OpenableColumns
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
@@ -13,8 +12,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,7 +29,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -115,37 +111,6 @@ internal object ZionMemberApi {
         call("/api/app/study/chat","POST",JSONObject().put("question",question),token)
     fun studyLimits():JSONObject = call("/api/public/study/limits")
 
-    fun studyResources(token:String):JSONObject =
-        call("/api/app/study/resources", token=token)
-
-    fun uploadStudyPdf(token:String,filename:String,title:String,language:String,bytes:ByteArray,shareWithAll:Boolean=false):JSONObject {
-        val boundary="ZionStudy"+java.util.UUID.randomUUID().toString().replace("-","")
-        val connection=(URL(API_BASE+"/api/app/study/resources").openConnection() as HttpURLConnection).apply {
-            requestMethod="POST";connectTimeout=30000;readTimeout=150000;doOutput=true
-            setRequestProperty("Accept","application/json")
-            setRequestProperty("Authorization","Bearer "+token)
-            setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary)
-        }
-        val body=ByteArrayOutputStream()
-        fun field(name:String,value:String){
-            body.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+name+"\"\r\n\r\n"+value+"\r\n").toByteArray(Charsets.UTF_8))
-        }
-        field("title",title)
-        field("language",language)
-        field("scope",if(shareWithAll)"SHARED" else "PERSONAL")
-        body.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\""+filename.replace("\"","")+"\"\r\nContent-Type: application/pdf\r\n\r\n").toByteArray(Charsets.UTF_8))
-        body.write(bytes)
-        body.write(("\r\n--"+boundary+"--\r\n").toByteArray(Charsets.UTF_8))
-        try{
-            connection.outputStream.use{it.write(body.toByteArray())}
-            val status=connection.responseCode
-            val stream=if(status in 200..299)connection.inputStream else connection.errorStream
-            val raw=stream?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}.orEmpty()
-            val json=if(raw.isBlank())JSONObject() else JSONObject(raw)
-            if(status !in 200..299)throw IOException(json.optString("error","PDF upload failed (HTTP "+status+")"))
-            return json
-        }finally{connection.disconnect()}
-    }
     fun donation(church:String)=call(
         if(church.isBlank()) "/api/public/donation-settings?audience=OTHERS"
         else "/api/public/donation-settings?audience=CHURCH&church_id="+enc(church)
