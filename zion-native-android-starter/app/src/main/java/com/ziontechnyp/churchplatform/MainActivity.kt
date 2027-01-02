@@ -75,6 +75,8 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private const val ZION_DEFAULT_LOGO = "https://ziontechnyp.github.io/church-management-platform/user/zion-logo.webp"
+
 private enum class ZionTab(val label: String, val symbol: String) {
     HOME("Home", "⌂"),
     LIBRARY("Library", "♫"),
@@ -84,7 +86,6 @@ private enum class ZionTab(val label: String, val symbol: String) {
     QUIZZES("Quizzes", "?"),
     PRAYER("Prayer", "♡"),
     CHURCHES("Churches", "⌖"),
-    SAVED("Saved", "☆"),
     SETTINGS("About", "⚙"),
     ACCOUNT("Account", "♙"),
     DONATE("Give", "₹")
@@ -338,6 +339,7 @@ class MainActivity : ComponentActivity() {
                         }.start()
                     },
                     onOpenUrl = { openExternalUrl(it) },
+                    onCallPhone = { dialChurchPhone(it) },
                     onOpenChurchMap = { church -> openChurchMap(church) },
                     onOpenSavedItem = { item ->
                         selectChurch(item.churchId)
@@ -460,6 +462,16 @@ class MainActivity : ComponentActivity() {
         } else runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
     }
 
+    private fun dialChurchPhone(value: String) {
+        val number = value.trim()
+        if (number.filter { it.isDigit() }.length < 6) {
+            Toast.makeText(this, "A valid church phone number is not configured.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        runCatching { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number)))) }
+            .onFailure { Toast.makeText(this, "Could not open the phone dialer.", Toast.LENGTH_SHORT).show() }
+    }
+
     private fun openChurchMap(church: ZionChurch) {
         val query = if (church.latitude != null && church.longitude != null) {
             "${church.latitude},${church.longitude}"
@@ -535,13 +547,18 @@ private fun ZionApp(
     onSubmitQuiz: (ZionContentItem, Map<String, String>) -> Unit,
     onSubmitPrayer: (Map<String, String>, Boolean) -> Unit,
     onOpenUrl: (String) -> Unit,
+    onCallPhone: (String) -> Unit,
     onOpenChurchMap: (ZionChurch) -> Unit,
     onOpenSavedItem: (ZionContentItem) -> Unit
 ) {
     val selectedChurch = churches.firstOrNull { it.id == selectedChurchId }
+    var showContactOptions by remember { mutableStateOf(false) }
+    val contactPhone = selectedChurch?.phone.orEmpty().trim()
+    val phoneDigits = contactPhone.filter { it.isDigit() }
+    val whatsappNumber = if (phoneDigits.length == 10) "91" + phoneDigits else phoneDigits
     val mainTabs = listOf(ZionTab.HOME, ZionTab.LIBRARY, ZionTab.EVENTS, ZionTab.MORE)
     val selectedNavTab = if (activeTab in listOf(
-            ZionTab.QUIZZES, ZionTab.PRAYER, ZionTab.CHURCHES, ZionTab.SAVED, ZionTab.SETTINGS, ZionTab.ACCOUNT, ZionTab.DONATE, ZionTab.CHAT
+            ZionTab.QUIZZES, ZionTab.PRAYER, ZionTab.CHURCHES, ZionTab.SETTINGS, ZionTab.ACCOUNT, ZionTab.DONATE, ZionTab.CHAT
         )) ZionTab.MORE else activeTab
 
     if (showAudiencePrompt) {
@@ -599,11 +616,13 @@ private fun ZionApp(
                 Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    Modifier.size(42.dp).background(Color(0xFF172554), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) { Text("Z", color = Color.White, fontWeight = FontWeight.Bold) }
-                Spacer(Modifier.width(12.dp))
+                AsyncImage(
+                    model = selectedChurch?.photoUrl?.takeIf { it.isNotBlank() } ?: ZION_DEFAULT_LOGO,
+                    contentDescription = "Zion Gospel Ministries logo",
+                    modifier = Modifier.size(48.dp),
+                    contentScale = ContentScale.Fit
+                )
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("ZION", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                     Text("Gospel Ministries", style = MaterialTheme.typography.labelSmall, color = Color(0xFF64748B))
@@ -616,6 +635,11 @@ private fun ZionApp(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (activeTab == ZionTab.HOME) {
+                    TextButton(onClick = { showContactOptions = true }) {
+                        Text("💬", style = MaterialTheme.typography.titleLarge)
+                    }
+                }
             }
             AnimatedContent(
                 targetState = activeTab,
@@ -638,7 +662,7 @@ private fun ZionApp(
                     onToggleSave = onToggleSave, onShare = onShare, onToggleReminder = onToggleReminder,
                     onOpenUrl = onOpenUrl, onSelectType = onLibraryTypeSelected
                 )
-                ZionTab.CHAT -> ZionBibleChatScreen()
+                ZionTab.CHAT -> ZionAIChatScreen()
                 ZionTab.ACCOUNT -> ZionAccountScreen(selectedChurchId, selectedChurch?.name)
                 ZionTab.DONATE -> ZionDonationScreen(selectedChurchId, selectedChurch?.name)
                 ZionTab.EVENTS -> ContentScreen(
@@ -662,16 +686,44 @@ private fun ZionApp(
                     onSelect = onChurchSelected, onOpenMap = onOpenChurchMap, onOpenUrl = onOpenUrl
                 )
                 ZionTab.MORE -> MoreScreen(onNavigate = onTabSelected)
-                ZionTab.SAVED -> SavedScreen(
-                    items = savedItems, churches = churches,
-                    onRemove = onRemoveSaved, onOpen = onOpenSavedItem, onShare = onShare
-                )
                 ZionTab.SETTINGS -> SettingsScreen(
                     selectedChurch, churches, onChurchSelected
                 )
             }
             }
         }
+    }
+    if (showContactOptions) {
+        AlertDialog(
+            onDismissRequest = { showContactOptions = false },
+            title = { Text(if (selectedChurch != null) "Contact " + selectedChurch.name else "Contact Zion") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (contactPhone.isBlank()) "Add a phone number in Admin → Churches to enable WhatsApp and phone contact."
+                        else contactPhone,
+                        color = Color(0xFF64748B)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showContactOptions = false
+                            if (whatsappNumber.isNotBlank()) onOpenUrl("https://wa.me/" + whatsappNumber)
+                        },
+                        enabled = whatsappNumber.length >= 10,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Chat on WhatsApp") }
+                    OutlinedButton(
+                        onClick = {
+                            showContactOptions = false
+                            if (contactPhone.isNotBlank()) onCallPhone(contactPhone)
+                        },
+                        enabled = contactPhone.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Call phone") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showContactOptions = false }) { Text("Close") } }
+        )
     }
 }
 
@@ -712,9 +764,6 @@ private fun HomeScreen(
             HomeTile("♫", "Songs", "Lyrics and worship", Modifier.weight(1f)) {
                 onLibraryTypeSelected("songs")
             }
-            HomeTile("✦", "Encouragement", "Daily inspiration", Modifier.weight(1f)) {
-                onLibraryTypeSelected("quotes")
-            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HomeTile("♫", "Audiobooks", "Audio teachings", Modifier.weight(1f)) {
@@ -725,8 +774,8 @@ private fun HomeScreen(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            HomeTile("✝", "Daily Bible", "Published verses", Modifier.weight(1f)) {
-                onTabSelected(ZionTab.BIBLE)
+            HomeTile("✝", "Daily verse", "Published verses", Modifier.weight(1f)) {
+                onLibraryTypeSelected("verses")
             }
             HomeTile("?", "Bible quizzes", "Learn and test", Modifier.weight(1f)) {
                 onTabSelected(ZionTab.QUIZZES)
@@ -786,8 +835,7 @@ private fun MoreScreen(onNavigate: (ZionTab) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("More from Zion", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text("Your saved content, church directory and app information.", color = Color(0xFF64748B))
-        MoreRow("☆", "Saved library", "Your saved songs, verses and media") { onNavigate(ZionTab.SAVED) }
+        Text("Church directory, prayer, quizzes and account options.", color = Color(0xFF64748B))
         MoreRow("✧", "Bible Study Chat", "Ask Scripture questions and attach study PDFs") { onNavigate(ZionTab.CHAT) }
         MoreRow("?", "Quizzes and activities", "Answer published church quizzes") { onNavigate(ZionTab.QUIZZES) }
         MoreRow("♡", "Prayer requests", "Send a private request to your church") { onNavigate(ZionTab.PRAYER) }
@@ -903,7 +951,6 @@ private fun ContentScreen(
             ) {
                 listOf(
                     "songs" to "Songs",
-                    "quotes" to "Encouragement",
                     "verses" to "Daily verses",
                     "audiobooks" to "Audiobooks",
                     "videos" to "Videos",
@@ -1013,7 +1060,6 @@ private fun ContentCard(
                 Modifier.fillMaxWidth().padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                TextButton(onClick = onToggleSave) { Text(if (isSaved) "Saved ✓" else "Save") }
                 TextButton(onClick = onShare) { Text("Share") }
                 if (item.type == "events" && item.startAt.isNotBlank()) {
                     TextButton(onClick = onToggleReminder) {
