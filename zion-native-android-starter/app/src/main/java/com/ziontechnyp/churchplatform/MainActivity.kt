@@ -377,20 +377,18 @@ class MainActivity : ComponentActivity() {
             .putString(ZionMessagingService.KEY_CHURCH_ID, churchId)
             .putBoolean(ZionMessagingService.KEY_AUDIENCE_PROMPTED, true)
             .apply()
+        requestNotificationPermissionOnFirstLaunch()
         if (canReceiveNotifications()) registerPushToken(churchId)
     }
 
     private fun requestNotificationPermissionOnFirstLaunch() {
         val preferences = getSharedPreferences(ZionMessagingService.PREFERENCES, MODE_PRIVATE)
-        if (preferences.getBoolean(ZionMessagingService.KEY_AUDIENCE_PROMPTED, false) &&
-            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || canReceiveNotifications())
-        ) {
+        // Ask Android for notification permission only after the person has chosen a church or Others.
+        if (!preferences.getBoolean(ZionMessagingService.KEY_AUDIENCE_PROMPTED, false)) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || canReceiveNotifications()) {
             registerPushToken(selectedChurchId)
             return
         }
-        if (preferences.getBoolean(ZionMessagingService.KEY_AUDIENCE_PROMPTED, false).not() &&
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
-        ) return
         if (!preferences.getBoolean(ZionMessagingService.KEY_NOTIFICATION_PROMPTED, false)) {
             preferences.edit().putBoolean(ZionMessagingService.KEY_NOTIFICATION_PROMPTED, true).apply()
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -518,7 +516,7 @@ private fun ZionApp(
     onShare: (ZionContentItem) -> Unit,
     onToggleReminder: (ZionContentItem) -> Unit,
     onSubmitQuiz: (ZionContentItem, Map<String, String>) -> Unit,
-    onSubmitPrayer: (String, String, Boolean) -> Unit,
+    onSubmitPrayer: (Map<String, String>, Boolean) -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenChurchMap: (ZionChurch) -> Unit,
     onOpenSavedItem: (ZionContentItem) -> Unit
@@ -1063,28 +1061,79 @@ private fun QuizCard(
 }
 
 @Composable
+private fun PrayerChoiceField(
+    label: String,
+    value: String,
+    options: List<Pair<String, String>>,
+    onSelected: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = options.firstOrNull { it.first == value }?.second ?: value
+    Box {
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("$label: $selectedLabel")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.second) },
+                    onClick = { expanded = false; onSelected(option.first) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PrayerRequestScreen(
     church: ZionChurch?,
     status: String?,
     submitting: Boolean,
-    onSubmit: (String, String, Boolean) -> Unit
+    onSubmit: (Map<String, String>, Boolean) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var city by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("OTHER") }
+    var urgency by remember { mutableStateOf("NORMAL") }
+    var preferredContact by remember { mutableStateOf("NONE") }
     var requestText by remember { mutableStateOf("") }
     var keepPrivate by remember { mutableStateOf(true) }
+    var validation by remember { mutableStateOf("") }
+
+    val categories = listOf(
+        "HEALTH" to "Health",
+        "FAMILY" to "Family",
+        "WORK_STUDY" to "Work / studies",
+        "FINANCIAL" to "Financial needs",
+        "SPIRITUAL" to "Spiritual growth",
+        "THANKSGIVING" to "Thanksgiving",
+        "OTHER" to "Other"
+    )
+    val priorities = listOf("NORMAL" to "Normal", "URGENT" to "Urgent")
+    val contacts = listOf(
+        "NONE" to "No response needed",
+        "EMAIL" to "Email",
+        "PHONE" to "Phone call",
+        "WHATSAPP" to "WhatsApp"
+    )
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Prayer request", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(church?.name ?: "Others — not part of a church", color = Color(0xFF64748B))
-        if (church == null) {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF7ED))) {
-                Text(
-                    "Prayer requests are delivered to a local church team. Choose a church in the audience selector to send a request. You can continue using the rest of Zion as Others.",
-                    Modifier.padding(14.dp), color = Color(0xFF9A3412)
-                )
-            }
+        Card(colors = CardDefaults.cardColors(containerColor = if (church == null) Color(0xFFEFF6FF) else Color.White)) {
+            Text(
+                if (church == null) {
+                    "You can send a prayer request without joining a church or creating an account. It will be received by the Zion central prayer team."
+                } else {
+                    "Your request will be sent to the prayer team of \${church.name}."
+                },
+                Modifier.padding(14.dp), color = Color(0xFF475569)
+            )
         }
         Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1095,22 +1144,70 @@ private fun PrayerRequestScreen(
                     label = { Text("Your name (optional)") }
                 )
                 OutlinedTextField(
+                    value = email, onValueChange = { email = it.take(190) },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Email (optional)") }
+                )
+                OutlinedTextField(
+                    value = phone, onValueChange = { phone = it.take(40) },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Phone number (optional)") }
+                )
+                OutlinedTextField(
+                    value = city, onValueChange = { city = it.take(100) },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("City (optional)") }
+                )
+                PrayerChoiceField("Prayer category", category, categories) { category = it }
+                PrayerChoiceField("Priority", urgency, priorities) { urgency = it }
+                PrayerChoiceField("Preferred response", preferredContact, contacts) { preferredContact = it }
+                Text(
+                    "Contact details are optional. Choose a response method only when you would like the prayer team to contact you.",
+                    color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
                     value = requestText, onValueChange = { requestText = it.take(1500) },
                     modifier = Modifier.fillMaxWidth(), minLines = 5,
                     label = { Text("Write your prayer request") },
-                    placeholder = { Text("Share what you would like the church to pray for…") }
+                    placeholder = { Text("Share what you would like the prayer team to pray for…") }
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = keepPrivate, onCheckedChange = { keepPrivate = it })
                     Column {
                         Text("Keep this request private", fontWeight = FontWeight.SemiBold)
-                        Text("Only the church team can view private requests.", style = MaterialTheme.typography.bodySmall,
+                        Text("Only the prayer team can view private requests.", style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF64748B))
                     }
                 }
+                if (validation.isNotBlank()) {
+                    Text(validation, color = Color(0xFFB45309), style = MaterialTheme.typography.bodySmall)
+                }
                 Button(
-                    onClick = { onSubmit(name.trim(), requestText.trim(), keepPrivate) },
-                    enabled = church != null && requestText.trim().length >= 10 && !submitting,
+                    onClick = {
+                        validation = when {
+                            requestText.trim().length < 10 -> "Please write at least 10 characters."
+                            preferredContact == "EMAIL" && email.isBlank() -> "Enter an email address or choose No response needed."
+                            preferredContact in listOf("PHONE", "WHATSAPP") && phone.isBlank() -> "Enter a phone number or choose No response needed."
+                            preferredContact == "EMAIL" && !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() -> "Enter a valid email address."
+                            else -> ""
+                        }
+                        if (validation.isBlank()) {
+                            onSubmit(
+                                mapOf(
+                                    "display_name" to name.trim(),
+                                    "requester_email" to email.trim(),
+                                    "requester_phone" to phone.trim(),
+                                    "requester_city" to city.trim(),
+                                    "category" to category,
+                                    "urgency" to urgency,
+                                    "preferred_contact" to preferredContact,
+                                    "request_text" to requestText.trim()
+                                ),
+                                keepPrivate
+                            )
+                        }
+                    },
+                    enabled = requestText.trim().length >= 10 && !submitting,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (submitting) "Submitting…" else "Send prayer request") }
             }
@@ -1119,14 +1216,19 @@ private fun PrayerRequestScreen(
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF))) {
                 Text(it, Modifier.padding(14.dp), color = Color(0xFF1E40AF))
             }
-            if (it.startsWith("Your prayer request was sent")) {
-                Button(onClick = { requestText = ""; name = "" }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Write another request")
-                }
+            if (it.startsWith("Your prayer request was") || it.startsWith("Your request was")) {
+                Button(
+                    onClick = {
+                        requestText = ""; name = ""; email = ""; phone = ""; city = ""; validation = ""
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Write another request") }
             }
         }
-        Text("Prayer requests are sent to your church team. Please do not include passwords or financial details.",
-            color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
+        Text(
+            "Requests go to your selected church prayer team, or to the Zion central prayer team when you are using Others. Never include passwords or financial account details.",
+            color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall
+        )
     }
 }
 
