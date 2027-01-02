@@ -2,6 +2,7 @@ package com.ziontechnyp.churchplatform
 
 import android.content.Context
 import android.content.Intent
+import android.provider.OpenableColumns
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
@@ -12,11 +13,14 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -28,6 +32,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -105,6 +110,41 @@ internal object ZionMemberApi {
     }
     fun chapter(t:String,b:String,c:Int)=verses(call("/api/public/bible/chapter?translation_id="+enc(t)+"&book_id="+enc(b)+"&chapter="+c).optJSONArray("verses")?:JSONArray(),b)
     fun download(t:String,offset:Int)=call("/api/public/bible/download?translation_id="+enc(t)+"&offset="+offset+"&limit=500")
+
+    fun studyChat(question:String,token:String=""):JSONObject =
+        call("/api/app/study/chat","POST",JSONObject().put("question",question),token)
+
+    fun studyResources(token:String):JSONObject =
+        call("/api/app/study/resources", token=token)
+
+    fun uploadStudyPdf(token:String,filename:String,title:String,language:String,bytes:ByteArray,shareWithAll:Boolean=false):JSONObject {
+        val boundary="ZionStudy"+java.util.UUID.randomUUID().toString().replace("-","")
+        val connection=(URL(API_BASE+"/api/app/study/resources").openConnection() as HttpURLConnection).apply {
+            requestMethod="POST";connectTimeout=30000;readTimeout=150000;doOutput=true
+            setRequestProperty("Accept","application/json")
+            setRequestProperty("Authorization","Bearer "+token)
+            setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary)
+        }
+        val body=ByteArrayOutputStream()
+        fun field(name:String,value:String){
+            body.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+name+"\"\r\n\r\n"+value+"\r\n").toByteArray(Charsets.UTF_8))
+        }
+        field("title",title)
+        field("language",language)
+        field("scope",if(shareWithAll)"SHARED" else "PERSONAL")
+        body.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\""+filename.replace("\"","")+"\"\r\nContent-Type: application/pdf\r\n\r\n").toByteArray(Charsets.UTF_8))
+        body.write(bytes)
+        body.write(("\r\n--"+boundary+"--\r\n").toByteArray(Charsets.UTF_8))
+        try{
+            connection.outputStream.use{it.write(body.toByteArray())}
+            val status=connection.responseCode
+            val stream=if(status in 200..299)connection.inputStream else connection.errorStream
+            val raw=stream?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}.orEmpty()
+            val json=if(raw.isBlank())JSONObject() else JSONObject(raw)
+            if(status !in 200..299)throw IOException(json.optString("error","PDF upload failed (HTTP "+status+")"))
+            return json
+        }finally{connection.disconnect()}
+    }
     fun donation(church:String)=call(
         if(church.isBlank()) "/api/public/donation-settings?audience=OTHERS"
         else "/api/public/donation-settings?audience=CHURCH&church_id="+enc(church)
@@ -316,3 +356,158 @@ class ZionMediaPlayerActivity:ComponentActivity(){
     }
     companion object{const val EXTRA_URL="media_url";const val EXTRA_TITLE="media_title"}
 }
+
+
+private data class ZionStudyCitation(val title:String,val source:String,val resourceType:String)
+private data class ZionStudyExcerpt(val source:Int,val text:String)
+private data class ZionStudyMessage(
+    val fromMember:Boolean,
+    val text:String,
+    val citations:List<ZionStudyCitation> = emptyList(),
+    val excerpts:List<ZionStudyExcerpt> = emptyList()
+)
+
+@Composable internal fun ZionBibleChatScreen(){
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val sessionToken=remember{ZionMemberApi.token(context)}
+    var draft by remember{mutableStateOf("")}
+    var busy by remember{mutableStateOf(false)}
+    var uploading by remember{mutableStateOf(false)}
+    var canPublishShared by remember{mutableStateOf(false)}
+    var shareWithAll by remember{mutableStateOf(false)}
+    var status by remember{mutableStateOf("")}
+    var messages by remember{
+        mutableStateOf(listOf(ZionStudyMessage(false,
+            "Peace be with you. Ask a Bible question, or attach a PDF Bible, study book, commentary or resource. I will search the material available to your account and show the sources used.")))
+    }
+    LaunchedEffect(sessionToken){
+        if(sessionToken.isNotBlank()){
+            runCatching{
+                withContext(Dispatchers.IO){
+                    ZionMemberApi.studyResources(sessionToken).optBoolean("can_publish_shared")
+                }
+            }.onSuccess{canPublishShared=it}
+        }
+    }
+
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null){
+            scope.launch{
+                uploading=true;status="Reading your PDF…"
+                try{
+                    val result=withContext(Dispatchers.IO){
+                        val name=context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{cursor->
+                            if(cursor.moveToFirst())cursor.getString(0) else null
+                        }?: "study-resource.pdf"
+                        val bytes=context.contentResolver.openInputStream(uri)?.use{it.readBytes()}
+                            ?:throw IOException("Could not open this PDF.")
+                        if(bytes.size>8*1024*1024)throw IOException("Choose a PDF smaller than 8 MiB.")
+                        val cleanName=name.substringAfterLast('/').take(120)
+                        ZionMemberApi.uploadStudyPdf(sessionToken,cleanName,cleanName.removeSuffix(".pdf").removeSuffix(".PDF"),"Unknown",bytes,shareWithAll)
+                    }
+                    val resource=result.optJSONObject("resource")
+                    status="Added: "+resource?.optString("title", "PDF resource")+". "+(if(shareWithAll)"It is now searchable by all Zion users." else "It is searchable only in your private study chat.")
+                    messages=messages+ZionStudyMessage(false,if(shareWithAll)"Your PDF has been added to the shared Zion study library. All users can now ask questions about it." else "Your PDF has been indexed privately for your account. Ask a question about it whenever you are ready.")
+                }catch(error:Exception){status=error.message?: "PDF upload failed."}
+                finally{uploading=false}
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal=16.dp, vertical=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Text("Bible Study Chat",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+        Text("Ask questions across Scripture and your study PDFs. Answers show their sources.",
+            color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+            OutlinedButton(onClick={if(sessionToken.isBlank())status="Sign in to your Zion account before attaching a private PDF." else picker.launch(arrayOf("application/pdf"))},
+                enabled=!uploading&&!busy){
+                Text(if(uploading)"Indexing PDF…" else "＋ Attach PDF")
+            }
+            Text("PDF · up to 8 MiB",color=Color(0xFF64748B),style=MaterialTheme.typography.labelSmall)
+        }
+        if(canPublishShared){
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Checkbox(checked=shareWithAll,onCheckedChange={shareWithAll=it},enabled=!uploading)
+                Column {
+                    Text("Share this PDF with all Zion users",fontWeight=FontWeight.SemiBold)
+                    Text("Leave unchecked to keep it in your private library.",style=MaterialTheme.typography.bodySmall,color=Color(0xFF64748B))
+                }
+            }
+        }
+        if(sessionToken.isBlank())Text("You can ask about shared resources without signing in. Sign in to upload private PDFs.",
+            color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
+        LazyColumn(Modifier.weight(1f,fill=true),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            items(messages){message->
+                Card(
+                    modifier=Modifier.fillMaxWidth(),
+                    colors=CardDefaults.cardColors(containerColor=if(message.fromMember)Color(0xFFEAF1FF) else Color.White)
+                ){
+                    Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                        Text(if(message.fromMember)"You" else "Zion Study Assistant",
+                            style=MaterialTheme.typography.labelMedium,color=Color(0xFF3154A4),fontWeight=FontWeight.Bold)
+                        Text(message.text,style=MaterialTheme.typography.bodyMedium)
+                        if(message.citations.isNotEmpty()){
+                            Text("Sources",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold)
+                            message.citations.forEachIndexed{index,citation->
+                                Text("[Source "+(index+1)+"] "+citation.title,
+                                    style=MaterialTheme.typography.bodySmall,fontWeight=FontWeight.SemiBold)
+                                Text(citation.resourceType+" · "+citation.source,
+                                    style=MaterialTheme.typography.labelSmall,color=Color(0xFF64748B))
+                            }
+                        }
+                        if(message.excerpts.isNotEmpty()){
+                            Text("Retrieved passages",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold)
+                            message.excerpts.forEach{excerpt->
+                                Text("[Source "+excerpt.source+"] "+excerpt.text,style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if(status.isNotBlank())Text(status,color=Color(0xFF3154A4),style=MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedTextField(value=draft,onValueChange={draft=it.take(1200)},modifier=Modifier.weight(1f),
+                placeholder={Text("Ask a Bible question…")},maxLines=4,enabled=!busy)
+            Button(onClick={
+                val question=draft.trim()
+                if(question.length>=3){
+                    draft=""
+                    messages=messages+ZionStudyMessage(true,question)
+                    busy=true;status="Searching the Bible and your resources…"
+                    scope.launch{
+                        try{
+                            val result=withContext(Dispatchers.IO){ZionMemberApi.studyChat(question,sessionToken)}
+                            val citations=buildList{
+                                val array=result.optJSONArray("citations")?:JSONArray()
+                                for(i in 0 until array.length()){
+                                    val item=array.optJSONObject(i)?:continue
+                                    add(ZionStudyCitation(item.optString("title",item.optString("source")),
+                                        item.optString("source"),item.optString("resource_type","PDF")))
+                                }
+                            }
+                            val excerpts=buildList{
+                                val array=result.optJSONArray("excerpts")?:JSONArray()
+                                for(i in 0 until array.length()){
+                                    val item=array.optJSONObject(i)?:continue
+                                    add(ZionStudyExcerpt(item.optInt("source"),item.optString("text")))
+                                }
+                            }
+                            messages=messages+ZionStudyMessage(false,result.optString("answer","I couldn't prepare an answer."),citations,excerpts)
+                            status=when(result.optString("mode")){
+                                "PASSAGE_ONLY"->"Source-search mode · AI generation is at its free daily limit."
+                                "GENERAL_REFLECTION"->"No matching source found. The suggestion is a general study prompt, not a sourced answer."
+                                else->"Answer grounded in the sources listed above."
+                            }
+                        }catch(error:Exception){messages=messages+ZionStudyMessage(false,"I couldn't complete the search: "+(error.message?:"Network error"))}
+                        finally{busy=false}
+                    }
+                }
+            },enabled=!busy&&draft.trim().length>=3){Text(if(busy)"…" else "Send")}
+        }
+        Text("Free usage is limited to protect the service from unexpected charges. Scripture interpretation can differ between Christian traditions; check the cited context.",
+            color=Color(0xFF64748B),style=MaterialTheme.typography.labelSmall)
+    }
+}
+

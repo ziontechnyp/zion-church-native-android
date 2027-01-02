@@ -78,6 +78,7 @@ private enum class ZionTab(val label: String, val symbol: String) {
     HOME("Home", "⌂"),
     LIBRARY("Library", "♫"),
     BIBLE("Bible", "✝"),
+    CHAT("Bible Chat", "✧"),
     EVENTS("Events", "▣"),
     MORE("More", "•••"),
     QUIZZES("Quizzes", "?"),
@@ -540,7 +541,7 @@ private fun ZionApp(
     val selectedChurch = churches.firstOrNull { it.id == selectedChurchId }
     val mainTabs = listOf(ZionTab.HOME, ZionTab.LIBRARY, ZionTab.BIBLE, ZionTab.EVENTS, ZionTab.MORE)
     val selectedNavTab = if (activeTab in listOf(
-            ZionTab.QUIZZES, ZionTab.PRAYER, ZionTab.CHURCHES, ZionTab.SAVED, ZionTab.SETTINGS, ZionTab.ACCOUNT, ZionTab.DONATE
+            ZionTab.QUIZZES, ZionTab.PRAYER, ZionTab.CHURCHES, ZionTab.SAVED, ZionTab.SETTINGS, ZionTab.ACCOUNT, ZionTab.DONATE, ZionTab.CHAT
         )) ZionTab.MORE else activeTab
 
     if (showAudiencePrompt) {
@@ -627,6 +628,7 @@ private fun ZionApp(
                     onOpenUrl = onOpenUrl, onSelectType = onLibraryTypeSelected
                 )
                 ZionTab.BIBLE -> ZionBibleReaderScreen()
+                ZionTab.CHAT -> ZionBibleChatScreen()
                 ZionTab.ACCOUNT -> ZionAccountScreen(selectedChurchId, selectedChurch?.name)
                 ZionTab.DONATE -> ZionDonationScreen(selectedChurchId, selectedChurch?.name)
                 ZionTab.EVENTS -> ContentScreen(
@@ -776,6 +778,7 @@ private fun MoreScreen(onNavigate: (ZionTab) -> Unit) {
         Text("More from Zion", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text("Your saved content, church directory and app information.", color = Color(0xFF64748B))
         MoreRow("☆", "Saved library", "Your saved songs, verses and media") { onNavigate(ZionTab.SAVED) }
+        MoreRow("✧", "Bible Study Chat", "Ask Scripture questions and attach study PDFs") { onNavigate(ZionTab.CHAT) }
         MoreRow("?", "Quizzes and activities", "Answer published church quizzes") { onNavigate(ZionTab.QUIZZES) }
         MoreRow("♡", "Prayer requests", "Send a private request to your church") { onNavigate(ZionTab.PRAYER) }
         MoreRow("⌖", "Church directory", "Addresses and map directions") { onNavigate(ZionTab.CHURCHES) }
