@@ -574,7 +574,7 @@ private fun ZionApp(
         floatingActionButton = {
             if (activeTab == ZionTab.HOME) {
                 SmallFloatingActionButton(
-                    onClick = { activeTab = ZionTab.CHAT; searchQuery = "" },
+                    onClick = { onTabSelected(ZionTab.CHAT); onSearchChanged("") },
                     containerColor = Color(0xFF174C4A),
                     contentColor = Color.White
                 ) {
