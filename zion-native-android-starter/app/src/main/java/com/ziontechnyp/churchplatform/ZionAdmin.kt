@@ -646,11 +646,14 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                             }
                         }
                         Spacer(Modifier.width(8.dp))
-                        if (module.createAllowed && canCreate) {
+                        if (module.createAllowed && canCreate &&
+                            (selectedChurch != "*" || module.key == "donations" || module.key == "churches")) {
                             Button(onClick = { openEditor(module, null) }) { Text("＋ Add") }
+                        } else if (module.createAllowed && canCreate && selectedChurch == "*") {
+                            Text("Choose one church before adding a record.", color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                } else if (module.createAllowed && canCreate) {
+                } else if (module.createAllowed && canCreate && selectedChurch != "*") {
                     Row(Modifier.fillMaxWidth().background(Color.White).padding(12.dp), horizontalArrangement = Arrangement.End) {
                         Button(onClick = { openEditor(module, null) }) { Text("＋ Add") }
                     }
