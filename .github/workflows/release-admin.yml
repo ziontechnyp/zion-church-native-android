@@ -14,13 +14,13 @@ jobs:
     name: Build Zion Admin App Bundle
     runs-on: ubuntu-latest
     steps:
-      - name: Check Zion Admin signing secrets
+      - name: Check the independent Zion Admin upload key
         shell: bash
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.ZION_ADMIN_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ZION_ADMIN_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ZION_ADMIN_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ZION_ADMIN_KEY_PASSWORD }}
         run: |
           for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [ -z "${!name}" ]; then
