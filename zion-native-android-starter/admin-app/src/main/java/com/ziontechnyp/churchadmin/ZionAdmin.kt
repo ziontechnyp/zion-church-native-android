@@ -1,7 +1,10 @@
 package com.ziontechnyp.churchadmin
 
 import android.content.Context
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
@@ -33,6 +36,9 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipInputStream
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -243,6 +249,188 @@ internal object ZionAdminApi {
             JSONObject().put("assignments", assignments), token)
     }
 
+
+    fun studyResources(token: String): List<JSONObject> =
+        jsonObjects(call("/api/study/admin/resources", token = token).optJSONArray("resources"))
+
+    fun uploadStudyPdf(token: String, filename: String, title: String, language: String, bytes: ByteArray): JSONObject {
+        val boundary = "ZionAdminStudy" + java.util.UUID.randomUUID().toString().replace("-", "")
+        val connection = (URL(ZION_ADMIN_API + "/api/study/admin/resources").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 30000
+            readTimeout = 150000
+            doOutput = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Authorization", "Bearer " + token)
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary)
+        }
+        val body = ByteArrayOutputStream()
+        fun field(name: String, value: String) {
+            body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + value + "\r\n").toByteArray(Charsets.UTF_8))
+        }
+        field("title", title)
+        field("language", language)
+        body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" +
+            filename.replace("\"", "") + "\"\r\nContent-Type: application/pdf\r\n\r\n").toByteArray(Charsets.UTF_8))
+        body.write(bytes)
+        body.write(("\r\n--" + boundary + "--\r\n").toByteArray(Charsets.UTF_8))
+        try {
+            connection.outputStream.use { it.write(body.toByteArray()) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val json = if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            if (status !in 200..299) throw IOException(json.optString("error", "PDF upload failed (HTTP " + status + ")"))
+            return json
+        } finally { connection.disconnect() }
+    }
+
+    private fun downloadTeluguIrvUsfm(token: String): ByteArray {
+        val connection = (URL(ZION_ADMIN_API + "/api/admin/bible/default-telugu-irv/source").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 30000
+            readTimeout = 90000
+            setRequestProperty("Accept", "application/zip")
+            setRequestProperty("Authorization", "Bearer " + token)
+        }
+        try {
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val error = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                throw IOException(runCatching { JSONObject(error).optString("error") }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: "Could not download Telugu IRV source (HTTP " + status + ").")
+            }
+            return connection.inputStream.use { it.readBytes() }
+        } finally { connection.disconnect() }
+    }
+
+    private data class TeluguVerseImport(val chapter: Int, val verse: Int, val text: String)
+    private data class TeluguBookImport(
+        val code: String, val name: String, val order: Int, val chapters: Int,
+        val verses: List<TeluguVerseImport>
+    )
+
+    private val teluguBookCodes = listOf(
+        "GEN","EXO","LEV","NUM","DEU","JOS","JDG","RUT","1SA","2SA","1KI","2KI","1CH","2CH","EZR","NEH","EST","JOB",
+        "PSA","PRO","ECC","SNG","ISA","JER","LAM","EZK","DAN","HOS","JOL","AMO","OBA","JON","MIC","NAM","HAB","ZEP",
+        "HAG","ZEC","MAL","MAT","MRK","LUK","JHN","ACT","ROM","1CO","2CO","GAL","EPH","PHP","COL","1TH","2TH","1TI",
+        "2TI","TIT","PHM","HEB","JAS","1PE","2PE","1JN","2JN","3JN","JUD","REV"
+    )
+    private val teluguFallbackBookNames = listOf(
+        "ఆదికాండము","నిర్గమకాండము","లేవీయకాండము","సంఖ్యాకాండము","ద్వితీయోపదేశకాండము","యెహోషువ","న్యాయాధిపతులు","రూతు",
+        "1 సమూయేలు","2 సమూయేలు","1 రాజులు","2 రాజులు","1 దినవృత్తాంతములు","2 దినవృత్తాంతములు","ఎజ్రా","నెహెమ్యా","ఎస్తేరు","యోబు",
+        "కీర్తనలు","సామెతలు","ప్రసంగి","పరమగీతము","యెషయా","యిర్మీయా","విలాపవాక్యములు","యెహెజ్కేలు","దానియేలు","హోషేయ","యోవేలు","ఆమోసు",
+        "ఓబద్యా","యోనా","మీకా","నహూము","హబక్కూకు","జెఫన్యా","హగ్గయి","జెకర్యా","మలాకీ","మత్తయి","మార్కు","లూకా","యోహాను","అపొస్తలుల కార్యములు",
+        "రోమీయులకు","1 కొరింథీయులకు","2 కొరింథీయులకు","గలతీయులకు","ఎఫెసీయులకు","ఫిలిప్పీయులకు","కొలొస్సయులకు","1 థెస్సలొనీకయులకు",
+        "2 థెస్సలొనీకయులకు","1 తిమోతికి","2 తిమోతికి","తీతుకు","ఫిలేమోనుకు","హెబ్రీయులకు","యాకోబు","1 పేతురు","2 పేతురు",
+        "1 యోహాను","2 యోహాను","3 యోహాను","యూదా","ప్రకటన గ్రంథము"
+    )
+
+    private fun usfmHeader(text: String, marker: String): String =
+        Regex("\\\\" + marker + "\\s+([^\\r\\n]+)").find(text)?.groupValues?.get(1)?.substringBefore("\\").orEmpty().trim()
+
+    private fun cleanUsfmVerse(source: String): String {
+        var value = source
+        value = Regex("\\\\f\\b[\\s\\S]*?\\\\f\\*").replace(value, " ")
+        value = Regex("\\\\x\\b[\\s\\S]*?\\\\x\\*").replace(value, " ")
+        value = Regex("\\\\w\\s+([^|\\\\]+)\\|[^\\\\]*\\\\w\\*").replace(value, "$1")
+        value = Regex("\\\\[+]?[A-Za-z][A-Za-z0-9]*\\*?").replace(value, " ")
+        return value.replace(Regex("[\\r\\n\\t]+"), " ").replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun parseTeluguUsfmArchive(bytes: ByteArray): List<TeluguBookImport> {
+        val parsed = mutableMapOf<String, TeluguBookImport>()
+        val zip = ZipInputStream(ByteArrayInputStream(bytes), Charsets.UTF_8)
+        zip.use { input ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                if (!entry.isDirectory && (entry.name.endsWith(".sfm", true) || entry.name.endsWith(".usfm", true))) {
+                    val source = input.readBytes().toString(Charsets.UTF_8).removePrefix("\uFEFF")
+                    val code = Regex("\\\\id\\s+([A-Z0-9]{3})").find(source)?.groupValues?.get(1)?.uppercase().orEmpty()
+                    val order = teluguBookCodes.indexOf(code) + 1
+                    if (order > 0) {
+                        val tocName = usfmHeader(source, "toc2").ifBlank { usfmHeader(source, "toc1") }
+                            .ifBlank { usfmHeader(source, "h") }
+                        val chapterMarks = Regex("\\\\c\\s+(\\d+)").findAll(source).toList()
+                        val verses = mutableListOf<TeluguVerseImport>()
+                        chapterMarks.forEachIndexed { chapterIndex, chapterMark ->
+                            val chapter = chapterMark.groupValues[1].toIntOrNull() ?: return@forEachIndexed
+                            val start = chapterMark.range.last + 1
+                            val end = if (chapterIndex + 1 < chapterMarks.size) chapterMarks[chapterIndex + 1].range.first else source.length
+                            val segment = source.substring(start, end)
+                            val verseMarks = Regex("\\\\v\\s+(\\d+)(?:-[0-9]+)?\\s+").findAll(segment).toList()
+                            verseMarks.forEachIndexed { verseIndex, verseMark ->
+                                val verseNumber = verseMark.groupValues[1].toIntOrNull() ?: return@forEachIndexed
+                                val verseStart = verseMark.range.last + 1
+                                val verseEnd = if (verseIndex + 1 < verseMarks.size) verseMarks[verseIndex + 1].range.first else segment.length
+                                val verseText = cleanUsfmVerse(segment.substring(verseStart, verseEnd))
+                                if (verseText.isNotBlank()) verses.add(TeluguVerseImport(chapter, verseNumber, verseText))
+                            }
+                        }
+                        val chapters = chapterMarks.mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
+                        if (chapters > 0 && verses.isNotEmpty()) {
+                            parsed[code] = TeluguBookImport(code, tocName.ifBlank { teluguFallbackBookNames[order - 1] },
+                                order, chapters, verses.distinctBy { it.chapter to it.verse }.sortedWith(compareBy<TeluguVerseImport> { it.chapter }.thenBy { it.verse }))
+                        }
+                    }
+                }
+                input.closeEntry()
+            }
+        }
+        return parsed.values.sortedBy { it.order }
+    }
+
+    fun installDefaultTeluguIrv(token: String, onProgress: (String) -> Unit): JSONObject {
+        onProgress("Downloading the licensed full Telugu IRV Bible source…")
+        val zipBytes = downloadTeluguIrvUsfm(token)
+        onProgress("Reading and validating all Bible books…")
+        val books = parseTeluguUsfmArchive(zipBytes)
+        val totalVerses = books.sumOf { it.verses.size }
+        if (books.size < 60 || totalVerses < 20000) {
+            throw IOException("The Telugu source did not pass completeness validation (" + books.size + " books, " + totalVerses + " verses). Nothing was published.")
+        }
+        val translation = call("/api/admin/bible/translations", "POST",
+            JSONObject()
+                .put("code", "IRVTEL2019")
+                .put("name", "ఇండియన్ రివైజ్డ్ వెర్షన్ (IRV) - తెలుగు -2019")
+                .put("language", "Telugu")
+                .put("license_name", "Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)")
+                .put("license_url", "https://creativecommons.org/licenses/by-sa/4.0/")
+                .put("copyright_notice", "Copyright © 2017, 2019 Bridge Connectivity Solutions. Telugu Indian Revised Version Bible. Source: eBible.org / Free Bibles India. Licensed under CC BY-SA 4.0. If modified, changes are not endorsed by the original licensor; redistributed adaptations must use the same licence.")
+                .put("offline_download_allowed", true), token)
+        val translationId = translation.optString("translation_id")
+        if (translationId.isBlank()) throw IOException("Could not create Telugu IRV translation.")
+        val booksPayload = JSONArray()
+        books.forEach { book ->
+            booksPayload.put(JSONObject().put("book_order", book.order).put("name", book.name)
+                .put("abbreviation", book.code).put("chapter_count", book.chapters))
+        }
+        val savedBooks = call("/api/admin/bible/books", "POST",
+            JSONObject().put("translation_id", translationId).put("books", booksPayload), token).optJSONArray("books")
+            ?: throw IOException("Could not create Telugu Bible book list.")
+        val bookIds = mutableMapOf<Int, String>()
+        for (index in 0 until savedBooks.length()) {
+            val item = savedBooks.optJSONObject(index) ?: continue
+            bookIds[item.optInt("book_order")] = item.optString("book_id")
+        }
+        var uploaded = 0
+        books.forEach { book ->
+            val bookId = bookIds[book.order] ?: throw IOException("Missing database ID for " + book.name)
+            book.verses.chunked(500).forEach { batch ->
+                val verseArray = JSONArray()
+                batch.forEach { verse ->
+                    verseArray.put(JSONObject().put("chapter_number", verse.chapter).put("verse_number", verse.verse).put("verse_text", verse.text))
+                }
+                call("/api/admin/bible/verses/import", "POST",
+                    JSONObject().put("translation_id", translationId).put("book_id", bookId).put("verses", verseArray), token)
+                uploaded += batch.size
+                onProgress("Importing Telugu IRV: " + uploaded + " / " + totalVerses + " verses…")
+            }
+        }
+        val published = call("/api/admin/bible/translations/" + enc(translationId) + "/publish", "POST", JSONObject(), token)
+        onProgress("Published the complete Telugu IRV Bible: " + published.optInt("books") + " books and " + published.optInt("verses") + " verses.")
+        return published
+    }
     fun logout(token: String) {
         call("/api/logout", "POST", JSONObject(), token)
     }
