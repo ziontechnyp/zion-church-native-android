@@ -108,7 +108,6 @@ class MainActivity : ComponentActivity() {
                 var churches by remember { mutableStateOf(emptyList<ZionChurch>()) }
                 var showAudiencePrompt by remember { mutableStateOf(false) }
                 var activeTab by remember { mutableStateOf(ZionTab.HOME) }
-                var showAdminPanel by remember { mutableStateOf(false) }
                 var libraryType by remember { mutableStateOf("songs") }
                 var searchQuery by remember { mutableStateOf("") }
                 var refreshCounter by remember { mutableStateOf(0) }
@@ -125,9 +124,7 @@ class MainActivity : ComponentActivity() {
                 var prayerSubmitting by remember { mutableStateOf(false) }
 
                 BackHandler(enabled = true) {
-                    if (showAdminPanel) {
-                        showAdminPanel = false
-                    } else when (activeTab) {
+                    when (activeTab) {
                         ZionTab.HOME -> handleHomeBackPress()
                         ZionTab.LIBRARY, ZionTab.BIBLE, ZionTab.EVENTS, ZionTab.MORE -> {
                             lastHomeBackPressAt = 0L
@@ -231,9 +228,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                if (showAdminPanel) {
-                    ZionAdminScreen(onExit = { showAdminPanel = false })
-                } else ZionApp(
+                ZionApp(
                     churches = churches,
                     selectedChurchId = selectedChurchId,
                     activeTab = activeTab,
@@ -329,7 +324,6 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenUrl = { openExternalUrl(it) },
                     onOpenChurchMap = { church -> openChurchMap(church) },
-                    onOpenAdmin = { showAdminPanel = true },
                     onOpenSavedItem = { item ->
                         selectChurch(item.churchId)
                         when (item.type) {
@@ -526,7 +520,6 @@ private fun ZionApp(
     onSubmitPrayer: (Map<String, String>, Boolean) -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenChurchMap: (ZionChurch) -> Unit,
-    onOpenAdmin: () -> Unit,
     onOpenSavedItem: (ZionContentItem) -> Unit
 ) {
     val selectedChurch = churches.firstOrNull { it.id == selectedChurchId }
@@ -633,7 +626,7 @@ private fun ZionApp(
                     churches = churches, selectedChurchId = selectedChurchId,
                     onSelect = onChurchSelected, onOpenMap = onOpenChurchMap, onOpenUrl = onOpenUrl
                 )
-                ZionTab.MORE -> MoreScreen(onNavigate = onTabSelected, onOpenAdmin = onOpenAdmin)
+                ZionTab.MORE -> MoreScreen(onNavigate = onTabSelected)
                 ZionTab.SAVED -> SavedScreen(
                     items = savedItems, churches = churches,
                     onRemove = onRemoveSaved, onOpen = onOpenSavedItem, onShare = onShare
@@ -751,14 +744,13 @@ private fun HomeScreen(
 }
 
 @Composable
-private fun MoreScreen(onNavigate: (ZionTab) -> Unit, onOpenAdmin: () -> Unit) {
+private fun MoreScreen(onNavigate: (ZionTab) -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("More from Zion", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text("Your saved content, church directory and app information.", color = Color(0xFF64748B))
-        MoreRow("▣", "Administrator panel", "Secure native Admin access for authorised staff") { onOpenAdmin() }
         MoreRow("☆", "Saved library", "Your saved songs, verses and media") { onNavigate(ZionTab.SAVED) }
         MoreRow("?", "Quizzes and activities", "Answer published church quizzes") { onNavigate(ZionTab.QUIZZES) }
         MoreRow("♡", "Prayer requests", "Send a private request to your church") { onNavigate(ZionTab.PRAYER) }
