@@ -343,7 +343,7 @@ private val ZION_ADMIN_MODULES = listOf(
     ZionAdminModule("admins", "Admin accounts", "View and activate or deactivate Small Admin accounts.", emptyList(), mainOnly = true, createAllowed = false),
     ZionAdminModule("donations", "Donation settings", "Configure UPI details for church or public donations.", listOf(
         af("upi_vpa", "UPI ID", true), af("payee_name", "Payee name", true),
-        af("donation_note", "Donation note"), af("suggested_amounts_json", "Suggested amounts (comma separated)", hint = "100,200,500"),
+        af("donation_note", "Donation note"),
         af("status", "Status", hint = "ACTIVE"), af("audience_scope", "Audience", hint = "CHURCH")
     ), mainOnly = true)
 )
