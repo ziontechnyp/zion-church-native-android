@@ -109,7 +109,6 @@ internal object ZionMemberApi {
 
     fun studyChat(question:String,token:String=""):JSONObject =
         call("/api/app/study/chat","POST",JSONObject().put("question",question),token)
-    fun studyLimits():JSONObject = call("/api/public/study/limits")
 
     fun donation(church:String)=call(
         if(church.isBlank()) "/api/public/donation-settings?audience=OTHERS"
@@ -240,46 +239,53 @@ internal class ZionBibleStore(c:Context):SQLiteOpenHelper(c,"zion_bible_offline.
 
 @Composable internal fun ZionDonationScreen(churchId:String,churchName:String?){
     val ctx=LocalContext.current
-    var data by remember{mutableStateOf<JSONObject?>(null)}
+    val paymentApps=listOf(
+        "Google Pay" to "com.google.android.apps.nbu.paisa.user",
+        "PhonePe" to "com.phonepe.app",
+        "Paytm" to "net.one97.paytm",
+        "BHIM" to "in.org.npci.upiapp"
+    )
+    var availableApps by remember{mutableStateOf(emptyList<Pair<String,String>>())}
+    var showPaymentPicker by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
-    var loading by remember{mutableStateOf(true)}
-    LaunchedEffect(churchId){loading=true;try{data=withContext(Dispatchers.IO){ZionMemberApi.donation(churchId).takeIf{it.optBoolean("configured")}}}catch(e:Exception){message=e.message.orEmpty()}finally{loading=false}}
+
+    fun launchPaymentApp(packageName:String){
+        val launch=ctx.packageManager.getLaunchIntentForPackage(packageName)
+        if(launch==null){message="That payment app is no longer available on this device.";return}
+        runCatching{ctx.startActivity(launch)}
+            .onSuccess{message=""}
+            .onFailure{message="The selected payment app could not be opened."}
+    }
+
     Column(Modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text(
-            if(churchId.isBlank()) "Give to Zion" else "Give to your church",
-            style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold
-        )
-        Text(
-            if(churchId.isBlank()) "Choose the Zion central payee."
-            else "Supporting "+(churchName ?: "your church")+".",
-            color=Color(0xFF64748B), style=MaterialTheme.typography.bodySmall
-        )
-        when{
-            loading->Text("Loading UPI details…")
-            data==null->Text("UPI donation details are not configured for this audience.")
-            else->{
-                val d=data!!
-                Text(d.optString("payee_name"),style=MaterialTheme.typography.titleLarge)
-                Text("UPI ID: "+d.optString("upi_vpa"))
-                Text("Zion does not choose or prefill a donation amount. Enter the amount inside your UPI app after checking the recipient.",
-                    color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
-                Button(onClick={
-                    val uri=Uri.Builder().scheme("upi").authority("pay")
-                        .appendQueryParameter("pa",d.optString("upi_vpa"))
-                        .appendQueryParameter("pn",d.optString("payee_name"))
-                        .appendQueryParameter("cu","INR")
-                        .appendQueryParameter("tn",d.optString("donation_note","Zion donation"))
-                        .build()
-                    runCatching{
-                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW,uri),"Pay with a UPI app"))
-                        message="Enter the amount in your UPI app. Verify the payee before approving."
-                    }.onFailure{message="No UPI app could open this payment link."}
-                },modifier=Modifier.fillMaxWidth()){Text("Open UPI app and enter amount")}
-                Text("Returning from the UPI app does not confirm payment settlement. Keep the payment reference for the church to verify.",
-                    color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
+        Text("Payments",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+        Text("Open a payment app installed on this device.",
+            color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
+        Button(onClick={
+            availableApps=paymentApps.filter{ctx.packageManager.getLaunchIntentForPackage(it.second)!=null}
+            when(availableApps.size){
+                0->message="No supported payment app is installed. Install Google Pay, PhonePe, Paytm or BHIM and try again."
+                1->launchPaymentApp(availableApps.first().second)
+                else->showPaymentPicker=true
             }
-        }
-        if(message.isNotBlank())Text(message,color=Color(0xFF3154A4))
+        },modifier=Modifier.fillMaxWidth()){Text("Open payment app")}
+        if(message.isNotBlank())Text(message,color=Color(0xFF3154A4),style=MaterialTheme.typography.bodySmall)
+    }
+    if(showPaymentPicker){
+        AlertDialog(
+            onDismissRequest={showPaymentPicker=false},
+            title={Text("Choose payment app")},
+            text={
+                Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    availableApps.forEach{(label,packageName)->
+                        TextButton(onClick={showPaymentPicker=false;launchPaymentApp(packageName)},modifier=Modifier.fillMaxWidth()){
+                            Text(label,modifier=Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton={TextButton(onClick={showPaymentPicker=false}){Text("Cancel")}}
+        )
     }
 }
 class ZionMediaPlayerActivity:ComponentActivity(){
@@ -333,39 +339,22 @@ private data class ZionStudyMessage(
     val excerpts:List<ZionStudyExcerpt> = emptyList()
 )
 
-@Composable internal fun ZionBibleChatScreen(){
+@Composable internal fun ZionAIChatScreen(){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
-    val sessionToken=remember{ZionMemberApi.token(context)}
+    val sessionToken=remember{mutableStateOf(ZionMemberApi.token(context))}.value
     var draft by remember{mutableStateOf("")}
     var busy by remember{mutableStateOf(false)}
     var status by remember{mutableStateOf("")}
-    var limitNotice by remember{mutableStateOf("Members: 25 searches per day. Guests: 8 per day. Shared platform allowance: 450 searches per month and 3 AI-generated replies per day.")}
     var messages by remember{
         mutableStateOf(listOf(ZionStudyMessage(false,
-            "Peace be with you. Ask a Bible question. I will search the Telugu Bible and study resources published by Zion Main Admin, then show the sources used.")))
-    }
-    LaunchedEffect(Unit){
-        try{
-            val state=withContext(Dispatchers.IO){
-                val signedIn=if(sessionToken.isBlank())false else runCatching{ZionMemberApi.profile(sessionToken)!=null}.getOrDefault(false)
-                val limits=ZionMemberApi.studyLimits().optJSONObject("limits")?:JSONObject()
-                Pair(signedIn,limits)
-            }
-            val limits=state.second
-            val daily=if(state.first)limits.optInt("member_daily_searches",25) else limits.optInt("guest_daily_searches",8)
-            val dailyScope=if(state.first)"per signed-in account" else "per guest IP address"
-            limitNotice="Your limit: $daily searches per day $dailyScope. Shared Zion limit: ${limits.optInt("platform_monthly_searches",450)} searches per month and ${limits.optInt("platform_daily_ai_replies",3)} successful AI-generated replies per day across the entire platform. Daily and monthly limits reset at midnight IST. When that AI limit is used, source passages and citations remain available."
-        }catch(_:Exception){}
+            "Hi! I'm Zion AI. We can chat casually, or explore a difficult Bible or general question in depth. What's on your mind?")))
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp, vertical=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("Bible Study Chat",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-        Text("Ask questions about Scripture and the books Main Admin has added to the shared library.",
+        Text("Zion AI",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+        Text("Friendly for everyday conversation. Careful, detailed and source-aware for challenging questions.",
             color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
-        Card(colors=CardDefaults.cardColors(containerColor=Color(0xFFEAF1FF))){
-            Text(limitNotice,Modifier.padding(12.dp),color=Color(0xFF294DAA),style=MaterialTheme.typography.bodySmall)
-        }
         LazyColumn(Modifier.weight(1f,fill=true),verticalArrangement=Arrangement.spacedBy(10.dp)){
             items(messages){message->
                 Card(
@@ -373,7 +362,7 @@ private data class ZionStudyMessage(
                     colors=CardDefaults.cardColors(containerColor=if(message.fromMember)Color(0xFFEAF1FF) else Color.White)
                 ){
                     Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
-                        Text(if(message.fromMember)"You" else "Zion Study Assistant",
+                        Text(if(message.fromMember)"You" else "Zion AI",
                             style=MaterialTheme.typography.labelMedium,color=Color(0xFF3154A4),fontWeight=FontWeight.Bold)
                         Text(message.text,style=MaterialTheme.typography.bodyMedium)
                         if(message.citations.isNotEmpty()){
@@ -397,14 +386,14 @@ private data class ZionStudyMessage(
         }
         if(status.isNotBlank())Text(status,color=Color(0xFF3154A4),style=MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            OutlinedTextField(value=draft,onValueChange={draft=it.take(1200)},modifier=Modifier.weight(1f),
-                placeholder={Text("Ask a Bible question…")},maxLines=4,enabled=!busy)
+            OutlinedTextField(value=draft,onValueChange={draft=it.take(4000)},modifier=Modifier.weight(1f),
+                placeholder={Text("Message Zion AI…")},maxLines=5,enabled=!busy)
             Button(onClick={
                 val question=draft.trim()
-                if(question.length>=3){
+                if(question.isNotEmpty()){
                     draft=""
                     messages=messages+ZionStudyMessage(true,question)
-                    busy=true;status="Searching the shared Bible and study library…"
+                    busy=true;status="Thinking…"
                     scope.launch{
                         try{
                             val result=withContext(Dispatchers.IO){ZionMemberApi.studyChat(question,sessionToken)}
@@ -425,18 +414,20 @@ private data class ZionStudyMessage(
                             }
                             messages=messages+ZionStudyMessage(false,result.optString("answer","I couldn't prepare an answer."),citations,excerpts)
                             status=when(result.optString("mode")){
-                                "PASSAGE_ONLY"->"AI reply allowance is used for today. Search results and citations are still shown."
-                                "GENERAL_REFLECTION"->"No matching published source was found. This is a general study prompt, not a sourced answer."
-                                else->"Answer grounded in the sources listed above."
+                                "CASUAL_CHAT"->""
+                                "AI_WITH_CITATIONS"->"Checked against the published Bible and study resources."
+                                "AI_GENERAL"->"Answered with general knowledge; no matching published Zion source was found."
+                                else->""
                             }
-                        }catch(error:Exception){messages=messages+ZionStudyMessage(false,"I couldn't complete the search: "+(error.message?:"Network error"))}
-                        finally{busy=false}
+                        }catch(error:Exception){
+                            messages=messages+ZionStudyMessage(false,"I couldn't complete that request: "+(error.message?:"Network error"))
+                            status="Please check your connection and try again."
+                        }finally{busy=false}
                     }
                 }
-            },enabled=!busy&&draft.trim().length>=3){Text(if(busy)"…" else "Send")}
+            },enabled=!busy&&draft.trim().isNotEmpty()){Text(if(busy)"…" else "Send")}
         }
-        Text("Only Main Admin can add Bible translations, books and PDFs. Members can use this chat but cannot upload or change its library.",
+        Text("Bible translations and shared study books are managed by Main Admin. Members can chat but cannot change the library.",
             color=Color(0xFF64748B),style=MaterialTheme.typography.labelSmall)
     }
 }
-
