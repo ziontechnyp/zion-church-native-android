@@ -386,7 +386,7 @@ private data class ZionStudyMessage(
                         }?: "study-resource.pdf"
                         val bytes=context.contentResolver.openInputStream(uri)?.use{it.readBytes()}
                             ?:throw IOException("Could not open this PDF.")
-                        if(bytes.size>10*1024*1024)throw IOException("Choose a PDF smaller than 10 MiB.")
+                        if(bytes.size>8*1024*1024)throw IOException("Choose a PDF smaller than 8 MiB.")
                         val cleanName=name.substringAfterLast('/').take(120)
                         ZionMemberApi.uploadStudyPdf(sessionToken,cleanName,cleanName.removeSuffix(".pdf").removeSuffix(".PDF"),"Unknown",bytes)
                     }
@@ -408,7 +408,7 @@ private data class ZionStudyMessage(
                 enabled=!uploading&&!busy){
                 Text(if(uploading)"Indexing PDF…" else "＋ Attach PDF")
             }
-            Text("PDF · up to 10 MiB",color=Color(0xFF64748B),style=MaterialTheme.typography.labelSmall)
+            Text("PDF · up to 8 MiB",color=Color(0xFF64748B),style=MaterialTheme.typography.labelSmall)
         }
         if(sessionToken.isBlank())Text("You can ask about shared resources without signing in. Sign in to upload private PDFs.",
             color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
