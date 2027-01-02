@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ZionChurch"
-include(":app")
+include(":app", ":admin-app")
