@@ -107,8 +107,11 @@ internal object ZionMemberApi {
     fun chapter(t:String,b:String,c:Int)=verses(call("/api/public/bible/chapter?translation_id="+enc(t)+"&book_id="+enc(b)+"&chapter="+c).optJSONArray("verses")?:JSONArray(),b)
     fun download(t:String,offset:Int)=call("/api/public/bible/download?translation_id="+enc(t)+"&offset="+offset+"&limit=500")
 
-    fun studyChat(question:String,token:String=""):JSONObject =
-        call("/api/app/study/chat","POST",JSONObject().put("question",question),token)
+    fun studyChat(question:String,token:String="",messages:JSONArray=JSONArray()):JSONObject {
+        val body=JSONObject().put("question",question)
+        if(messages.length()>0)body.put("messages",messages)
+        return call("/api/app/study/chat","POST",body,token)
+    }
 
     fun donation(church:String)=call(
         if(church.isBlank()) "/api/public/donation-settings?audience=OTHERS"
@@ -391,12 +394,18 @@ private data class ZionStudyMessage(
             Button(onClick={
                 val question=draft.trim()
                 if(question.isNotEmpty()){
+                    val history=JSONArray()
+                    messages.takeLast(12).forEach{item->
+                        history.put(JSONObject()
+                            .put("role",if(item.fromMember)"user" else "assistant")
+                            .put("content",item.text))
+                    }
                     draft=""
                     messages=messages+ZionStudyMessage(true,question)
                     busy=true;status="Thinking…"
                     scope.launch{
                         try{
-                            val result=withContext(Dispatchers.IO){ZionMemberApi.studyChat(question,sessionToken)}
+                            val result=withContext(Dispatchers.IO){ZionMemberApi.studyChat(question,sessionToken,history)}
                             val citations=buildList{
                                 val array=result.optJSONArray("citations")?:JSONArray()
                                 for(i in 0 until array.length()){
