@@ -402,7 +402,7 @@ private data class ZionStudyMessage(
                         }?: "study-resource.pdf"
                         val bytes=context.contentResolver.openInputStream(uri)?.use{it.readBytes()}
                             ?:throw IOException("Could not open this PDF.")
-                        if(bytes.size>8*1024*1024)throw IOException("Choose a PDF smaller than 8 MiB.")
+                        if(bytes.size>4*1024*1024)throw IOException("Choose a text-searchable PDF smaller than 4 MiB.")
                         val cleanName=name.substringAfterLast('/').take(120)
                         ZionMemberApi.uploadStudyPdf(sessionToken,cleanName,cleanName.removeSuffix(".pdf").removeSuffix(".PDF"),"Unknown",bytes,shareWithAll)
                     }
@@ -424,7 +424,7 @@ private data class ZionStudyMessage(
                 enabled=!uploading&&!busy){
                 Text(if(uploading)"Indexing PDF…" else "＋ Attach PDF")
             }
-            Text("PDF · up to 8 MiB",color=Color(0xFF64748B),style=MaterialTheme.typography.labelSmall)
+            Text("Searchable PDF · up to 4 MiB",color=Color(0xFF64748B),style=MaterialTheme.typography.labelSmall)
         }
         if(canPublishShared){
             Row(verticalAlignment=Alignment.CenterVertically){
@@ -436,6 +436,8 @@ private data class ZionStudyMessage(
             }
         }
         if(sessionToken.isBlank())Text("You can ask about shared resources without signing in. Sign in to upload private PDFs.",
+            color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
+        Text("Free indexing supports PDFs with selectable text. Scanned-image PDFs are not OCR-processed.",
             color=Color(0xFF64748B),style=MaterialTheme.typography.bodySmall)
         LazyColumn(Modifier.weight(1f,fill=true),verticalArrangement=Arrangement.spacedBy(10.dp)){
             items(messages){message->
