@@ -81,6 +81,29 @@ internal object ZionAdminApi {
     fun dashboard(token: String): JSONObject = call("/api/dashboard", token = token)
 
     fun moduleItems(token: String, module: String, churchId: String): List<JSONObject> {
+        if (module == "approvals") {
+            val access = call("/api/access-requests", token = token)
+            val transfers = call("/api/transfers", token = token)
+            val notifications = call("/api/notifications", token = token)
+            val result = mutableListOf<JSONObject>()
+            jsonObjects(access.optJSONArray("requests")).forEach {
+                it.put("approval_type", "ACCESS")
+                it.put("title", "Access — " + it.optString("user_name") + " · " + it.optString("module_key"))
+                result.add(it)
+            }
+            jsonObjects(transfers.optJSONArray("transfers")).forEach {
+                it.put("approval_type", "TRANSFER")
+                it.put("title", "Transfer — " + it.optString("member_name"))
+                result.add(it)
+            }
+            jsonObjects(notifications.optJSONArray("notifications")).forEach {
+                it.put("approval_type", "NOTIFICATION")
+                it.put("title", "Notification — " + it.optString("title"))
+                result.add(it)
+            }
+            return result.sortedByDescending { it.optString("status") == "PENDING" }
+        }
+        if (module == "admins") return jsonObjects(call("/api/admins", token = token).optJSONArray("admins"))
         val path = if (module == "attendance") {
             "/api/attendance?church_id=" + enc(churchId)
         } else if (module == "members") {
@@ -123,6 +146,19 @@ internal object ZionAdminApi {
     fun reviewNotification(token: String, id: String, approved: Boolean): JSONObject =
         call("/api/notifications/" + enc(id) + "/review", "POST",
             JSONObject().put("status", if (approved) "APPROVED" else "REJECTED"), token)
+
+    fun reviewApproval(token: String, type: String, id: String, approved: Boolean): JSONObject {
+        val status = if (approved) "APPROVED" else "REJECTED"
+        val path = when (type) {
+            "ACCESS" -> "/api/access-requests/" + enc(id) + "/review"
+            "TRANSFER" -> "/api/transfers/" + enc(id) + "/review"
+            else -> "/api/notifications/" + enc(id) + "/review"
+        }
+        return call(path, "POST", JSONObject().put("status", status), token)
+    }
+
+    fun setAdminActive(token: String, id: String, active: Boolean): JSONObject =
+        call("/api/admins/" + enc(id), "PATCH", JSONObject().put("is_active", active), token)
 
     fun logout(token: String) {
         call("/api/logout", "POST", JSONObject(), token)
@@ -224,6 +260,8 @@ private val ZION_ADMIN_MODULES = listOf(
         af("event_id", "Linked event ID (optional)")
     )),
     ZionAdminModule("notifications", "Push notifications", "View notification history. Use Notify on published content to alert its audience.", emptyList(), createAllowed = false),
+    ZionAdminModule("approvals", "Approvals", "Review pending access requests, member transfers and notification requests.", emptyList(), mainOnly = true, createAllowed = false),
+    ZionAdminModule("admins", "Admin accounts", "View and activate or deactivate Small Admin accounts.", emptyList(), mainOnly = true, createAllowed = false),
     ZionAdminModule("donations", "Donation settings", "Configure UPI details for church or public donations.", listOf(
         af("upi_vpa", "UPI ID", true), af("payee_name", "Payee name", true),
         af("donation_note", "Donation note"), af("suggested_amounts", "Suggested amounts (comma separated)", hint = "100,200,500"),
@@ -688,7 +726,51 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                             style = MaterialTheme.typography.bodySmall, color = Color(0xFF64748B))
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (canEdit && module.key != "attendance" && module.key != "notifications") {
+                                        if (module.key == "approvals" && item.optString("status") == "PENDING") {
+                                            OutlinedButton(onClick = {
+                                                scope.launch {
+                                                    submitting = true
+                                                    try {
+                                                        withContext(Dispatchers.IO) {
+                                                            ZionAdminApi.reviewApproval(token, item.optString("approval_type"), item.optString("id"), true)
+                                                        }
+                                                        message = "Request approved."
+                                                        loadModule(module, selectedChurch)
+                                                    } catch (error: Exception) { message = error.message ?: "Could not approve request." }
+                                                    finally { submitting = false }
+                                                }
+                                            }, enabled = !submitting) { Text("Approve") }
+                                            OutlinedButton(onClick = {
+                                                scope.launch {
+                                                    submitting = true
+                                                    try {
+                                                        withContext(Dispatchers.IO) {
+                                                            ZionAdminApi.reviewApproval(token, item.optString("approval_type"), item.optString("id"), false)
+                                                        }
+                                                        message = "Request rejected."
+                                                        loadModule(module, selectedChurch)
+                                                    } catch (error: Exception) { message = error.message ?: "Could not reject request." }
+                                                    finally { submitting = false }
+                                                }
+                                            }, enabled = !submitting) { Text("Reject") }
+                                        }
+                                        if (module.key == "admins") {
+                                            val currentlyActive = item.optInt("is_active") == 1
+                                            OutlinedButton(onClick = {
+                                                scope.launch {
+                                                    submitting = true
+                                                    try {
+                                                        withContext(Dispatchers.IO) {
+                                                            ZionAdminApi.setAdminActive(token, item.optString("id"), !currentlyActive)
+                                                        }
+                                                        message = if (currentlyActive) "Admin account deactivated." else "Admin account activated."
+                                                        loadModule(module, selectedChurch)
+                                                    } catch (error: Exception) { message = error.message ?: "Could not update admin account." }
+                                                    finally { submitting = false }
+                                                }
+                                            }, enabled = !submitting) { Text(if (currentlyActive) "Deactivate" else "Activate") }
+                                        }
+                                        if (canEdit && module.key != "attendance" && module.key != "notifications" && module.key != "approvals" && module.key != "admins") {
                                             OutlinedButton(onClick = { openEditor(module, item) }) { Text("Edit") }
                                         }
                                         if (module.key in listOf("events", "songs", "quotes", "verses", "quizzes", "groups", "media") &&
@@ -713,12 +795,26 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                                         if (module.key == "notifications" && role == "MAIN_ADMIN" && item.optString("status") == "PENDING") {
                                             OutlinedButton(onClick = {
                                                 scope.launch {
+                                                    submitting = true
                                                     try {
                                                         withContext(Dispatchers.IO) { ZionAdminApi.reviewNotification(token, item.optString("id"), true) }
+                                                        message = "Notification approved and delivery attempted."
                                                         loadModule(module, selectedChurch)
                                                     } catch (error: Exception) { message = error.message ?: "Could not approve notification." }
+                                                    finally { submitting = false }
                                                 }
-                                            }) { Text("Approve") }
+                                            }, enabled = !submitting) { Text("Approve") }
+                                            OutlinedButton(onClick = {
+                                                scope.launch {
+                                                    submitting = true
+                                                    try {
+                                                        withContext(Dispatchers.IO) { ZionAdminApi.reviewNotification(token, item.optString("id"), false) }
+                                                        message = "Notification request rejected."
+                                                        loadModule(module, selectedChurch)
+                                                    } catch (error: Exception) { message = error.message ?: "Could not reject notification." }
+                                                    finally { submitting = false }
+                                                }
+                                            }, enabled = !submitting) { Text("Reject") }
                                         }
                                     }
                                 }
