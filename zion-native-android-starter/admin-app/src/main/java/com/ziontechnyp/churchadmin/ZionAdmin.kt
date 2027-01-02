@@ -1,4 +1,4 @@
-package com.ziontechnyp.churchplatform
+package com.ziontechnyp.churchadmin
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -647,7 +647,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (loading) "Signing in…" else "Sign in to Admin") }
             if (message.isNotBlank()) Text(message, color = Color(0xFFB45309), modifier = Modifier.padding(top = 12.dp))
-            TextButton(onClick = onExit, modifier = Modifier.padding(top = 8.dp)) { Text("Return to User app") }
+            TextButton(onClick = onExit, modifier = Modifier.padding(top = 8.dp)) { Text("Close Admin app") }
         }
     } else if (editorModule != null) {
         val module = editorModule!!
@@ -710,7 +710,7 @@ internal fun ZionAdminScreen(onExit: () -> Unit) {
                     Text(userName + " · " + role.replace("_", " "), color = Color(0xFF64748B), style = MaterialTheme.typography.bodySmall)
                 }
                 TextButton(onClick = { signOut() }) { Text("Sign out") }
-                TextButton(onClick = onExit) { Text("User app") }
+                TextButton(onClick = onExit) { Text("Close") }
             }
             if (selectedModule == null) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
