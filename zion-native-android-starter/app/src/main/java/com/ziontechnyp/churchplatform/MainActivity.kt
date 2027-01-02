@@ -857,7 +857,7 @@ private fun ContentScreen(
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
         Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(church?.name ?: "Choose a church in Home or Settings to view published content.",
+        Text(church?.name ?: "Others — content shared with non-church users.",
             color = Color(0xFF64748B), style = MaterialTheme.typography.bodyMedium)
         if (onSelectType != null) {
             Row(
@@ -889,8 +889,6 @@ private fun ContentScreen(
             TextButton(onClick = onRefresh) { Text("Refresh content ↻") }
         }
         when {
-            church == null -> EmptyState("Choose your church first",
-                "The app shows published content for your selected church.")
             loading -> EmptyState("Loading…", "Connecting to Zion.")
             error != null -> EmptyState("Couldn't load content", error)
             items.isEmpty() -> EmptyState("Nothing published here yet",
